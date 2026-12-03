@@ -2145,3 +2145,9 @@ html, body {
   max-height: 150px;
   margin: 6px 0 0;
 }
+
+/* === Acordeón de necesidades en inspector === */
+.needs-accordion .needs-grid {
+  margin: 0;
+  padding: 6px 10px 10px;
+}

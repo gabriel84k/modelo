@@ -254,37 +254,40 @@
             </div>
           </details>
 
-          <!-- 7 Need Bars -->
-          <div class="needs-grid" id="inspector-needs">
-            <div class="need-item" data-need="health">
-              <div class="need-label"><span>❤️ Salud</span><span class="need-val" id="need-val-health">100%</span></div>
-              <div class="need-track"><div class="need-fill" id="need-bar-health"></div></div>
+          <!-- 7 Need Bars (Collapsible) -->
+          <details class="circumstances-card needs-accordion">
+            <summary>📊 Estado vital y necesidades</summary>
+            <div class="needs-grid" id="inspector-needs">
+              <div class="need-item" data-need="health">
+                <div class="need-label"><span>❤️ Salud</span><span class="need-val" id="need-val-health">100%</span></div>
+                <div class="need-track"><div class="need-fill" id="need-bar-health"></div></div>
+              </div>
+              <div class="need-item" data-need="hunger">
+                <div class="need-label"><span>🍎 Hambre</span><span class="need-val" id="need-val-hunger">0%</span></div>
+                <div class="need-track"><div class="need-fill" id="need-bar-hunger"></div></div>
+              </div>
+              <div class="need-item" data-need="energy">
+                <div class="need-label"><span>⚡ Energía</span><span class="need-val" id="need-val-energy">0%</span></div>
+                <div class="need-track"><div class="need-fill" id="need-bar-energy"></div></div>
+              </div>
+              <div class="need-item" data-need="mood">
+                <div class="need-label"><span>💛 Ánimo</span><span class="need-val" id="need-val-mood">0%</span></div>
+                <div class="need-track"><div class="need-fill" id="need-bar-mood"></div></div>
+              </div>
+              <div class="need-item" data-need="social">
+                <div class="need-label"><span>💬 Social</span><span class="need-val" id="need-val-social">0%</span></div>
+                <div class="need-track"><div class="need-fill" id="need-bar-social"></div></div>
+              </div>
+              <div class="need-item" data-need="wealth">
+                <div class="need-label"><span>🪙 Recursos</span><span class="need-val" id="need-val-wealth">0%</span></div>
+                <div class="need-track"><div class="need-fill" id="need-bar-wealth"></div></div>
+              </div>
+              <div class="need-item need-item-wide" data-need="knowledge">
+                <div class="need-label"><span>📚 Conocimiento</span><span class="need-val" id="need-val-knowledge">0%</span></div>
+                <div class="need-track"><div class="need-fill" id="need-bar-knowledge"></div></div>
+              </div>
             </div>
-            <div class="need-item" data-need="hunger">
-              <div class="need-label"><span>🍎 Hambre</span><span class="need-val" id="need-val-hunger">0%</span></div>
-              <div class="need-track"><div class="need-fill" id="need-bar-hunger"></div></div>
-            </div>
-            <div class="need-item" data-need="energy">
-              <div class="need-label"><span>⚡ Energía</span><span class="need-val" id="need-val-energy">0%</span></div>
-              <div class="need-track"><div class="need-fill" id="need-bar-energy"></div></div>
-            </div>
-            <div class="need-item" data-need="mood">
-              <div class="need-label"><span>💛 Ánimo</span><span class="need-val" id="need-val-mood">0%</span></div>
-              <div class="need-track"><div class="need-fill" id="need-bar-mood"></div></div>
-            </div>
-            <div class="need-item" data-need="social">
-              <div class="need-label"><span>💬 Social</span><span class="need-val" id="need-val-social">0%</span></div>
-              <div class="need-track"><div class="need-fill" id="need-bar-social"></div></div>
-            </div>
-            <div class="need-item" data-need="wealth">
-              <div class="need-label"><span>🪙 Recursos</span><span class="need-val" id="need-val-wealth">0%</span></div>
-              <div class="need-track"><div class="need-fill" id="need-bar-wealth"></div></div>
-            </div>
-            <div class="need-item need-item-wide" data-need="knowledge">
-              <div class="need-label"><span>📚 Conocimiento</span><span class="need-val" id="need-val-knowledge">0%</span></div>
-              <div class="need-track"><div class="need-fill" id="need-bar-knowledge"></div></div>
-            </div>
-          </div>
+          </details>
 
           <!-- 3 Tabs: Hablar / Recuerdos / Relaciones -->
           <div class="tabs-bar" role="tablist">
