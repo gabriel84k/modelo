@@ -1,0 +1,40 @@
+name: Auto-Deploy a VPS (Vida IA 2D)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Desplegar en VPS por SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          envs: VPS_APP_DIR
+          script: |
+            set -e
+            APP_DIR="${VPS_APP_DIR:-$HOME/modelo}"
+            echo "Desplegando en $APP_DIR ..."
+            if [ ! -d "$APP_DIR/.git" ]; then
+              git clone https://github.com/gabriel84k/modelo.git "$APP_DIR"
+            fi
+            cd "$APP_DIR"
+            git fetch origin main
+            git reset --hard origin/main
+            mkdir -p data logs proposals world_plugins
+            if [ ! -f .env ]; then
+              echo "AVISO: Falta el archivo .env en $APP_DIR (crealo con GROQ_API_KEY)."
+              touch .env
+            fi
+            docker compose up -d --build
+            docker image prune -f
+            echo "Deploy completado correctamente."
+        env:
+          VPS_APP_DIR: ${{ secrets.VPS_APP_DIR }}
