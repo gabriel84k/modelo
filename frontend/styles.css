@@ -2152,11 +2152,27 @@ html, body {
   padding: 6px 10px 10px;
 }
 
-/* === Priorizar acordeones abiertos y ocultar chat mientras se inspecciona === */
+/* === Acordeones exclusivos del inspector (Circunstancias / Estado vital / Interactividad) === */
 .circumstances-card {
   flex-shrink: 0;
 }
-#sidebar-inspector-view:has(details.circumstances-card[open]) .tabs-bar,
-#sidebar-inspector-view:has(details.circumstances-card[open]) .tab-panels {
-  display: none;
+.interact-accordion[open] {
+  flex: 1 0 260px;
+  display: flex;
+  flex-direction: column;
+  min-height: 260px;
+  margin-bottom: 10px;
+}
+.interact-accordion-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.interact-accordion .tabs-bar {
+  margin-top: 2px;
+}
+.interact-accordion .tab-panels {
+  flex: 1;
+  min-height: 210px;
 }

@@ -234,7 +234,7 @@
           </div>
 
           <!-- Birth Circumstances -->
-          <details class="circumstances-card">
+          <details class="circumstances-card" name="inspector-accordion">
             <summary>🌱 Circunstancias de nacimiento</summary>
             <div class="circumstances-body">
               <div class="circ-row">
@@ -255,7 +255,7 @@
           </details>
 
           <!-- 7 Need Bars (Collapsible) -->
-          <details class="circumstances-card needs-accordion">
+          <details class="circumstances-card needs-accordion" name="inspector-accordion">
             <summary>📊 Estado vital y necesidades</summary>
             <div class="needs-grid" id="inspector-needs">
               <div class="need-item" data-need="health">
@@ -289,45 +289,50 @@
             </div>
           </details>
 
-          <!-- 3 Tabs: Hablar / Recuerdos / Relaciones -->
-          <div class="tabs-bar" role="tablist">
-            <button class="tab-btn active" data-tab="chat" role="tab" aria-selected="true">💬 Hablar</button>
-            <button class="tab-btn" data-tab="memories" role="tab" aria-selected="false">🧠 Recuerdos</button>
-            <button class="tab-btn" data-tab="relations" role="tab" aria-selected="false">🤝 Relaciones</button>
-          </div>
-
-          <div class="tab-panels">
-            <!-- Tab 1: Direct Observer Chat -->
-            <div id="tab-chat" class="tab-panel active">
-              <div id="chat-messages" class="chat-messages">
-                <div class="empty-hint">Envía un mensaje para hablar directamente con este muñequito.</div>
+          <!-- Interactividad (Collapsible: Hablar / Recuerdos / Relaciones) -->
+          <details class="circumstances-card interact-accordion" name="inspector-accordion" open>
+            <summary>💬 Interactividad</summary>
+            <div class="interact-accordion-body">
+              <div class="tabs-bar" role="tablist">
+                <button class="tab-btn active" data-tab="chat" role="tab" aria-selected="true">💬 Hablar</button>
+                <button class="tab-btn" data-tab="memories" role="tab" aria-selected="false">🧠 Recuerdos</button>
+                <button class="tab-btn" data-tab="relations" role="tab" aria-selected="false">🤝 Relaciones</button>
               </div>
-              <div id="chat-typing" class="chat-typing hidden">
-                <span class="typing-dots"><span></span><span></span><span></span></span>
-                <span id="chat-typing-name">El muñequito está pensando...</span>
+
+              <div class="tab-panels">
+                <!-- Tab 1: Direct Observer Chat -->
+                <div id="tab-chat" class="tab-panel active">
+                  <div id="chat-messages" class="chat-messages">
+                    <div class="empty-hint">Envía un mensaje para hablar directamente con este muñequito.</div>
+                  </div>
+                  <div id="chat-typing" class="chat-typing hidden">
+                    <span class="typing-dots"><span></span><span></span><span></span></span>
+                    <span id="chat-typing-name">El muñequito está pensando...</span>
+                  </div>
+                  <form id="chat-form" class="chat-form">
+                    <input
+                      id="chat-input"
+                      type="text"
+                      placeholder="Háblale como observador..."
+                      autocomplete="off"
+                      maxlength="400"
+                    />
+                    <button type="submit" id="chat-send-btn" class="btn btn-primary btn-sm">Enviar</button>
+                  </form>
+                </div>
+
+                <!-- Tab 2: Memories -->
+                <div id="tab-memories" class="tab-panel">
+                  <div id="memories-list" class="memories-list"></div>
+                </div>
+
+                <!-- Tab 3: Relationships -->
+                <div id="tab-relations" class="tab-panel">
+                  <div id="relations-list" class="relations-list"></div>
+                </div>
               </div>
-              <form id="chat-form" class="chat-form">
-                <input
-                  id="chat-input"
-                  type="text"
-                  placeholder="Háblale como observador..."
-                  autocomplete="off"
-                  maxlength="400"
-                />
-                <button type="submit" id="chat-send-btn" class="btn btn-primary btn-sm">Enviar</button>
-              </form>
             </div>
-
-            <!-- Tab 2: Memories -->
-            <div id="tab-memories" class="tab-panel">
-              <div id="memories-list" class="memories-list"></div>
-            </div>
-
-            <!-- Tab 3: Relationships -->
-            <div id="tab-relations" class="tab-panel">
-              <div id="relations-list" class="relations-list"></div>
-            </div>
-          </div>
+          </details>
         </div>
       </aside>
     </main>
