@@ -1,0 +1,670 @@
+"""Modelos de datos, zonas del mundo y catálogo de circunstancias de nacimiento."""
+
+from __future__ import annotations
+
+import random
+from typing import Any, Dict, List, Optional
+
+from pydantic import BaseModel, Field
+
+WORLD_WIDTH: int = 1200
+WORLD_HEIGHT: int = 800
+
+
+class Zone(BaseModel):
+    id: str
+    name: str
+    x: float
+    y: float
+    w: float
+    h: float
+    type: str
+    color: str = ""
+    description: str = ""
+    founded_by: str = ""
+    is_custom: bool = False
+
+
+ZONES: List[Zone] = [
+    Zone(
+        id="plaza",
+        name="Plaza Central",
+        x=600,
+        y=400,
+        w=220,
+        h=170,
+        type="social",
+        color="#d4b483",
+        description="El corazón del pueblo donde todos se cruzan, conversan y comparten noticias.",
+    ),
+    Zone(
+        id="homes",
+        name="Cabañas",
+        x=220,
+        y=210,
+        w=240,
+        h=180,
+        type="rest",
+        color="#8d6e63",
+        description="Hogar cálido con techos de madera donde los habitantes descansan y se recuperan.",
+    ),
+    Zone(
+        id="market",
+        name="Mercado y Taller",
+        x=960,
+        y=220,
+        w=230,
+        h=180,
+        type="work",
+        color="#c98a5b",
+        description="Puestos vibrantes, herramientas y talleres donde se reúnen materiales y oficios.",
+    ),
+    Zone(
+        id="tavern",
+        name="Café y Taberna",
+        x=240,
+        y=600,
+        w=230,
+        h=160,
+        type="food",
+        color="#b5655b",
+        description="Aroma a pan recién horneado, sopas calientes, café y charlas nocturnas.",
+    ),
+    Zone(
+        id="forest",
+        name="Bosque y Lago",
+        x=960,
+        y=600,
+        w=250,
+        h=180,
+        type="nature",
+        color="#4a7c59",
+        description="Senderos entre árboles antiguos, hierbas curativas y un lago sereno.",
+    ),
+    Zone(
+        id="library",
+        name="Biblioteca",
+        x=600,
+        y=140,
+        w=200,
+        h=130,
+        type="knowledge",
+        color="#5c7fa3",
+        description="Estanterías llenas de crónicas, mapas y ciencia sobre el origen del mundo.",
+    ),
+    Zone(
+        id="farm",
+        name="Campos de Cultivo",
+        x=600,
+        y=650,
+        w=230,
+        h=150,
+        type="farm",
+        color="#7f9c4e",
+        description="Tierras fértiles donde los habitantes siembran y cosechan el alimento común.",
+    ),
+]
+
+ZONES_BY_ID: Dict[str, Zone] = {z.id: z for z in ZONES}
+
+ACTION_LABELS: Dict[str, str] = {
+    "eat": "Comiendo algo rico",
+    "rest": "Descansando",
+    "work": "Recolectando materiales",
+    "socialize": "Conversando",
+    "explore": "Explorando el entorno",
+    "study": "Estudiando e investigando",
+    "farm": "Cultivando los campos",
+    "build": "Construyendo la civilización",
+    "heal": "Curándose y reposando",
+    "wander": "Paseando sin prisa",
+}
+
+ACTION_DEFAULT_ZONE: Dict[str, str] = {
+    "eat": "tavern",
+    "rest": "homes",
+    "work": "market",
+    "socialize": "plaza",
+    "explore": "forest",
+    "study": "library",
+    "farm": "farm",
+    "build": "plaza",
+    "heal": "homes",
+    "wander": "plaza",
+}
+
+
+class BirthCircumstances(BaseModel):
+    origin: str
+    birthplace: str
+    personality: str
+    ambition: str
+    starting_story: str
+
+
+class Needs(BaseModel):
+    hunger: float = Field(default=80.0, ge=0.0, le=100.0)
+    energy: float = Field(default=85.0, ge=0.0, le=100.0)
+    mood: float = Field(default=75.0, ge=0.0, le=100.0)
+    social: float = Field(default=65.0, ge=0.0, le=100.0)
+    wealth: float = Field(default=40.0, ge=0.0, le=100.0)
+    health: float = Field(default=100.0, ge=0.0, le=100.0)
+    knowledge: float = Field(default=10.0, ge=0.0, le=100.0)
+
+
+class MemoryItem(BaseModel):
+    time: str
+    text: str
+    kind: str = "life"
+
+
+class Relationship(BaseModel):
+    name: str
+    affinity: int = 0
+    note: str = ""
+
+
+class ChatMessage(BaseModel):
+    role: str  # "user" | "being"
+    text: str
+    time: str
+
+
+class Being(BaseModel):
+    id: str
+    name: str
+    age_days: float = 1.0
+    life_stage: str = "Joven"
+    color: str
+    hair_color: str
+    x: float
+    y: float
+    target_x: float
+    target_y: float
+    zone: str
+    circumstances: BirthCircumstances
+    needs: Needs
+    alive: bool = True
+    is_sick: bool = False
+    illness: str = ""
+    cause_of_death: str = ""
+    role: str = "Habitante"
+    current_action: str = "wander"
+    action_label: str = "Observando el mundo"
+    thought: str = ""
+    speech: str = ""
+    speech_ttl: float = 0.0
+    ai_thinking: bool = False
+    ai_source: str = "fallback"
+    memories: List[MemoryItem] = Field(default_factory=list)
+    relationships: Dict[str, Relationship] = Field(default_factory=dict)
+    chat_history: List[ChatMessage] = Field(default_factory=list)
+
+
+class Building(BaseModel):
+    id: str
+    name: str
+    kind: str  # "granary"|"infirmary"|"school"|"houses"|"monument"|"farm_plot"
+    x: float
+    y: float
+    progress: float = Field(default=0.0, ge=0.0, le=100.0)
+    completed: bool = False
+    built_by: str = ""
+
+
+class WorldRules(BaseModel):
+    food_yield_mult: float = 1.0
+    heal_rate_mult: float = 1.0
+    science_rate_mult: float = 1.0
+    sickness_chance_mult: float = 1.0
+    build_speed_mult: float = 1.0
+
+
+class Invention(BaseModel):
+    id: str
+    name: str
+    inventor: str
+    description: str
+    research_topic: str
+    source_url: str = ""
+    time: str
+
+
+class AIReviewResult(BaseModel):
+    approved: bool
+    safe: bool
+    correct: bool
+    risk_level: str = "bajo"  # "bajo" | "medio" | "alto"
+    reason: str
+
+
+class CodeProposal(BaseModel):
+    id: str
+    author: str
+    target_file: str
+    title: str
+    rationale: str
+    proposed_change_type: str  # "world_rule" | "code_patch"
+    rule_patch: Dict[str, float] = Field(default_factory=dict)
+    code_snippet: str = ""
+    status: str  # "approved_applied" | "approved_pending" | "rejected_by_ai" | "rejected_by_user"
+    ai_review: AIReviewResult
+    applied_at: str = ""
+    time: str
+
+
+class WorldPluginInfo(BaseModel):
+    id: str
+    name: str
+    author: str
+    description: str
+    code: str
+    status: str = "active"  # "active" | "disabled" | "rolled_back" | "rejected"
+    ai_review: AIReviewResult
+    last_error: str = ""
+    runs: int = 0
+    created_at: str
+
+
+class CivilizationState(BaseModel):
+    name: str = "Alba"
+    era: str = "Asentamiento"  # "Asentamiento" -> "Aldea" -> "Pueblo" -> "Ciudad"
+    food: float = 40.0
+    materials: float = 30.0
+    science: float = 0.0
+    crops_planted: int = 3
+    discoveries: List[str] = Field(default_factory=list)
+    buildings: List[Building] = Field(default_factory=list)
+    deceased: List[Dict[str, Any]] = Field(default_factory=list)
+    web_research_enabled: bool = True
+    self_evolution_enabled: bool = True
+    world_rules: WorldRules = Field(default_factory=WorldRules)
+    inventions: List[Invention] = Field(default_factory=list)
+    code_proposals: List[CodeProposal] = Field(default_factory=list)
+    plugins: List[WorldPluginInfo] = Field(default_factory=list)
+
+
+class FeedItem(BaseModel):
+    id: str
+    time: str
+    text: str
+    kind: str = "info"
+    being_id: Optional[str] = None
+
+
+class AIConfigPublic(BaseModel):
+    provider: str = "lm_studio"
+    base_url: str = "http://localhost:1234/v1"
+    model: str = ""
+    has_api_key: bool = False
+    connected: bool = False
+    status_message: str = "Sin probar"
+
+
+class AIConfigUpdate(BaseModel):
+    provider: str
+    base_url: str = ""
+    api_key: Optional[str] = None
+    model: str = ""
+
+
+class AITestRequest(BaseModel):
+    base_url: Optional[str] = None
+    api_key: Optional[str] = None
+    model: Optional[str] = None
+
+
+class CreateBeingRequest(BaseModel):
+    name: Optional[str] = None
+    origin: Optional[str] = None
+    birthplace: Optional[str] = None
+    personality: Optional[str] = None
+    ambition: Optional[str] = None
+    starting_story: Optional[str] = None
+
+
+class TalkRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=600)
+
+
+class WorldEventRequest(BaseModel):
+    event_type: str  # "rain"|"sunny"|"festival"|"storm"|"abundance"|"custom"
+    description: Optional[str] = None
+
+
+class SimControlRequest(BaseModel):
+    paused: Optional[bool] = None
+    speed: Optional[float] = None
+
+
+class CivSettingsRequest(BaseModel):
+    web_research_enabled: Optional[bool] = None
+    self_evolution_enabled: Optional[bool] = None
+
+
+class ResearchRequest(BaseModel):
+    topic: Optional[str] = None
+
+
+class ProposalDecisionRequest(BaseModel):
+    action: str  # "approve" | "apply" | "reject"
+
+
+class ExpandWorldRequest(BaseModel):
+    being_id: Optional[str] = None
+    name: Optional[str] = None
+
+
+class TogglePluginRequest(BaseModel):
+    enabled: bool
+
+
+FRONTIER_ZONE_POOL: List[Dict[str, str]] = [
+    {
+        "name": "Observatorio Estelar",
+        "type": "knowledge",
+        "color": "#5865a8",
+        "description": "Cúpula elevada para cartografiar constelaciones y estudiar los ciclos del universo.",
+    },
+    {
+        "name": "Mina de Piedra",
+        "type": "work",
+        "color": "#8c7a6b",
+        "description": "Cantera fronteriza rica en piedra y minerales para levantar grandes obras.",
+    },
+    {
+        "name": "Jardín Botánico",
+        "type": "farm",
+        "color": "#6da34d",
+        "description": "Terrazas experimentales de cultivos, frutales y hierbas medicinales.",
+    },
+    {
+        "name": "Puerto del Lago",
+        "type": "nature",
+        "color": "#45889e",
+        "description": "Muelle sereno donde los habitantes pescan, meditan y contemplan el horizonte.",
+    },
+    {
+        "name": "Universidad de Alba",
+        "type": "knowledge",
+        "color": "#4f7cac",
+        "description": "Claustro de eruditos dedicado a la ciencia, las leyes y el Libro del Universo.",
+    },
+    {
+        "name": "Barrio del Este",
+        "type": "rest",
+        "color": "#a47551",
+        "description": "Nuevas viviendas acogedoras rodeadas de huertos y faroles cálidos.",
+    },
+    {
+        "name": "Forja del Pueblo",
+        "type": "work",
+        "color": "#b86b4b",
+        "description": "Talleres de herrería y carpintería avanzada para impulsar la civilización.",
+    },
+    {
+        "name": "Anfiteatro",
+        "type": "social",
+        "color": "#c99b5b",
+        "description": "Gradas abiertas al cielo para música, debates filosóficos y celebraciones.",
+    },
+]
+
+
+class WorldSnapshot(BaseModel):
+    day: int
+    hour: float
+    time_str: str
+    weather: str
+    paused: bool
+    speed: float
+    world_width: int = WORLD_WIDTH
+    world_height: int = WORLD_HEIGHT
+    zones: List[Zone] = Field(default_factory=lambda: list(ZONES))
+    beings: List[Being]
+    feed: List[FeedItem]
+    ai_config: AIConfigPublic
+    civilization: CivilizationState = Field(default_factory=CivilizationState)
+
+
+DISCOVERY_MILESTONES: List[tuple[float, str]] = [
+    (25.0, "Agricultura organizada"),
+    (60.0, "Medicina herbal"),
+    (110.0, "Arquitectura en piedra"),
+    (170.0, "Escritura y leyes"),
+    (250.0, "Astronomía"),
+]
+
+BUILDING_BLUEPRINTS: List[Dict[str, Any]] = [
+    {"id": "bld_granary", "name": "Granero Comunitario", "kind": "granary", "x": 430.0, "y": 640.0},
+    {"id": "bld_infirmary", "name": "Enfermería Herbal", "kind": "infirmary", "x": 405.0, "y": 245.0},
+    {"id": "bld_school", "name": "Escuela de Alba", "kind": "school", "x": 765.0, "y": 170.0},
+    {"id": "bld_houses", "name": "Casas de Piedra", "kind": "houses", "x": 165.0, "y": 355.0},
+    {"id": "bld_farm_plot", "name": "Parcela de Riego", "kind": "farm_plot", "x": 765.0, "y": 660.0},
+    {"id": "bld_monument", "name": "Monumento de Alba", "kind": "monument", "x": 600.0, "y": 295.0},
+]
+
+
+# --- Catálogo rico en español para nacimientos aleatorios ---
+
+NAME_POOL: List[str] = [
+    "Mateo", "Valentina", "Lukas", "Sofía", "Elena", "Tomás", "Nora", "Bastián",
+    "Clara", "Ícaro", "Alma", "Gael", "Mía", "Dante", "Vera", "Julián",
+    "Aitana", "Bruno", "Camila", "Leo", "Inés", "Rafael", "Olivia", "Nicolás",
+    "Lucía", "Samuel", "Freya", "Hugo", "Celia", "Emilio",
+]
+
+OUTFIT_COLORS: List[str] = [
+    "#e06c75", "#61afef", "#98c379", "#e5c07b", "#c678dd",
+    "#56b6c2", "#f08c55", "#ec729c", "#74b9ff", "#55efc4",
+    "#a29bfe", "#fdcb6e", "#ff7675", "#00b894",
+]
+
+HAIR_COLORS: List[str] = [
+    "#2c221e", "#4a3222", "#8d5524", "#d4a359", "#b5482e",
+    "#1c1c24", "#6e5a4f", "#c9c4be", "#3b2314", "#a86b32",
+]
+
+ORIGIN_POOL: List[str] = [
+    "Familia humilde de agricultores",
+    "Familia próspera de comerciantes",
+    "Huérfano viajero criado en los caminos",
+    "Hijo de eruditos y bibliotecarios",
+    "Nacido durante una tormenta inolvidable",
+    "Aprendiz de artesano solitario",
+    "Descendiente de músicos ambulantes",
+    "Crecido junto al lago entre pescadores",
+    "Exiliado de un valle lejano",
+    "Criado en la trastienda de una taberna acogedora",
+]
+
+BIRTHPLACE_POOL: List[str] = [
+    "homes",
+    "market",
+    "tavern",
+    "forest",
+    "library",
+    "plaza",
+    "farm",
+]
+
+BIRTHPLACE_LABELS: Dict[str, str] = {
+    "homes": "Cabañas del Norte",
+    "market": "Mercado y Taller",
+    "tavern": "Café y Taberna",
+    "forest": "Bosque y Lago",
+    "library": "Biblioteca Antigua",
+    "plaza": "Plaza Central",
+    "farm": "Campos de Cultivo",
+}
+
+PERSONALITY_POOL: List[str] = [
+    "Curioso, reflexivo y ligeramente melancólico",
+    "Alegre, hablador y optimista incluso en días grises",
+    "Pragmático, trabajador y desconfiado al principio",
+    "Soñador, poético y amante del silencio del bosque",
+    "Ambicioso, astuto y siempre atento a oportunidades",
+    "Empático, protector y buen oyente",
+    "Inquieto, aventurero e impulsivo",
+    "Sereno, metódico y fascinado por los libros",
+    "Irónico, ingenioso y de corazón noble",
+    "Tímido, observador y sorprendentemente valiente",
+]
+
+AMBITION_POOL: List[str] = [
+    "Descubrir el sentido oculto de este pequeño mundo",
+    "Construir una fortuna honesta en el mercado",
+    "Hacer amistades verdaderas que duren toda la vida",
+    "Escribir la crónica completa de todos los habitantes",
+    "Encontrar paz interior junto al lago y los árboles",
+    "Abrir el café más querido del pueblo",
+    "Superar su origen difícil y demostrar de qué es capaz",
+    "Aprender todos los secretos guardados en la biblioteca",
+    "Unir al pueblo con celebraciones e historias",
+    "Vivir cada día con libertad, sin ataduras ni miedo",
+]
+
+STARTING_STORY_TEMPLATES: List[str] = [
+    "Llegó al mundo con apenas una mochila ligera y una pregunta constante: ¿qué destino le espera aquí?",
+    "Desde pequeño aprendió que cada decisión deja huella, por pequeña que parezca.",
+    "Creció escuchando historias sobre viajeros y estrellas, jurando escribir la suya propia.",
+    "Sus primeros recuerdos mezclan el olor a lluvia sobre la tierra y la promesa de un nuevo comienzo.",
+    "Aunque sus inicios no fueron sencillos, conserva una chispa terca que lo impulsa hacia adelante.",
+    "Nació rodeado de voces y murmullos, y desde entonces observa a los demás con profunda fascinación.",
+]
+
+
+# 5 arquetipos iniciales bien diferenciados para arrancar el mundo con vida rica
+STARTER_PROFILES: List[Dict[str, object]] = [
+    {
+        "name": "Elena",
+        "color": "#61afef",
+        "hair_color": "#3b2314",
+        "zone": "library",
+        "origin": "Hija de eruditos y bibliotecarios",
+        "birthplace": "Biblioteca Antigua",
+        "personality": "Curiosa, serena y profundamente filosófica",
+        "ambition": "Comprender por qué existen ella y los demás en este mundo",
+        "starting_story": "Creció entre pergaminos y mapas incompletos; sospecha que alguien observa el pueblo desde más allá del cielo.",
+        "needs": {"hunger": 78, "energy": 84, "mood": 80, "social": 58, "wealth": 48},
+    },
+    {
+        "name": "Mateo",
+        "color": "#e5c07b",
+        "hair_color": "#2c221e",
+        "zone": "market",
+        "origin": "Familia próspera de comerciantes",
+        "birthplace": "Mercado y Taller",
+        "personality": "Ambicioso, carismático y práctico",
+        "ambition": "Convertir el mercado en el motor próspero de todo el pueblo",
+        "starting_story": "Heredó el ingenio para los tratos, pero teme medir su vida solo en monedas y olvidar a las personas.",
+        "needs": {"hunger": 74, "energy": 88, "mood": 76, "social": 72, "wealth": 76},
+    },
+    {
+        "name": "Nora",
+        "color": "#98c379",
+        "hair_color": "#b5482e",
+        "zone": "forest",
+        "origin": "Nacida durante una tormenta inolvidable",
+        "birthplace": "Bosque y Lago",
+        "personality": "Soñadora, intuitiva y amante de la naturaleza",
+        "ambition": "Encontrar armonía entre el bosque salvaje y la vida en comunidad",
+        "starting_story": "Llegó al mundo bajo truenos en una cabaña al borde del bosque; siente que el clima refleja su ánimo.",
+        "needs": {"hunger": 70, "energy": 80, "mood": 82, "social": 48, "wealth": 32},
+    },
+    {
+        "name": "Tomás",
+        "color": "#e06c75",
+        "hair_color": "#4a3222",
+        "zone": "tavern",
+        "origin": "Huérfano viajero criado en los caminos",
+        "birthplace": "Café y Taberna",
+        "personality": "Ingenioso, resiliente y de corazón leal",
+        "ambition": "Dejar de ser un forastero y echar raíces en un lugar al que llamar hogar",
+        "starting_story": "Llegó sin nada en los bolsillos tras años errando, pero el calor de la taberna le devolvió la esperanza.",
+        "needs": {"hunger": 62, "energy": 74, "mood": 70, "social": 76, "wealth": 20},
+    },
+    {
+        "name": "Clara",
+        "color": "#c678dd",
+        "hair_color": "#d4a359",
+        "zone": "plaza",
+        "origin": "Familia humilde de artesanos",
+        "birthplace": "Plaza Central",
+        "personality": "Empática, alegre y llena de energía creativa",
+        "ambition": "Unir a todos los habitantes con historias, música y amistad",
+        "starting_story": "Aprendió de sus padres a crear belleza con poco; sueña con que nadie en el pueblo se sienta solo.",
+        "needs": {"hunger": 82, "energy": 86, "mood": 88, "social": 85, "wealth": 35},
+    },
+]
+
+
+def random_circumstances(
+    origin: Optional[str] = None,
+    birthplace: Optional[str] = None,
+    personality: Optional[str] = None,
+    ambition: Optional[str] = None,
+    starting_story: Optional[str] = None,
+) -> tuple[BirthCircumstances, str]:
+    """Genera circunstancias de nacimiento combinando valores del usuario con presets ricos."""
+    chosen_zone = random.choice(BIRTHPLACE_POOL)
+    resolved_origin = (origin or "").strip() or random.choice(ORIGIN_POOL)
+    resolved_birthplace = (birthplace or "").strip() or BIRTHPLACE_LABELS[chosen_zone]
+    resolved_personality = (personality or "").strip() or random.choice(PERSONALITY_POOL)
+    resolved_ambition = (ambition or "").strip() or random.choice(AMBITION_POOL)
+    resolved_story = (starting_story or "").strip() or random.choice(STARTING_STORY_TEMPLATES)
+
+    # Si el usuario escribió un lugar de nacimiento que coincide con alguna zona, úsala
+    bp_lower = resolved_birthplace.lower()
+    for z in ZONES:
+        if z.id in bp_lower or z.name.lower() in bp_lower:
+            chosen_zone = z.id
+            break
+
+    circ = BirthCircumstances(
+        origin=resolved_origin,
+        birthplace=resolved_birthplace,
+        personality=resolved_personality,
+        ambition=resolved_ambition,
+        starting_story=resolved_story,
+    )
+    return circ, chosen_zone
+
+
+def initial_needs_for_origin(origin: str) -> Needs:
+    """Ajusta ligeramente las necesidades iniciales según las circunstancias de nacimiento."""
+    o = origin.lower()
+    wealth = random.uniform(28, 52)
+    mood = random.uniform(68, 84)
+    social = random.uniform(52, 78)
+    hunger = random.uniform(66, 86)
+    energy = random.uniform(72, 92)
+
+    if any(k in o for k in ("comerciante", "próspera", "noble", "rica")):
+        wealth = random.uniform(68, 88)
+    elif any(k in o for k in ("humilde", "huérfano", "exiliado", "pobre")):
+        wealth = random.uniform(14, 30)
+    if any(k in o for k in ("solitario", "tormenta", "bosque")):
+        social = random.uniform(38, 58)
+    if any(k in o for k in ("músico", "taberna", "plaza")):
+        social = random.uniform(72, 90)
+
+    return Needs(
+        hunger=round(hunger, 1),
+        energy=round(energy, 1),
+        mood=round(mood, 1),
+        social=round(social, 1),
+        wealth=round(wealth, 1),
+    )
+
+
+def life_stage_for_age(age_days: float) -> str:
+    if age_days < 3:
+        return "Recién llegado"
+    if age_days < 12:
+        return "Joven"
+    if age_days < 30:
+        return "Adulto"
+    if age_days < 60:
+        return "Experimentado"
+    return "Sabio"

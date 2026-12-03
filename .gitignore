@@ -1,0 +1,8 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+world_state.json
+data/
+proposals/
+logs/
