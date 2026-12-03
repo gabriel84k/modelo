@@ -849,26 +849,100 @@ class WorldSimulation:
                 self._add_memory(b, f"Presenció cómo {civ.name} alcanzó la era de {new_era}.", kind="event")
 
     def _maybe_natural_birth(self, living: List[Being], now: float) -> None:
-        if not self._has_building("houses"):
+        if len(living) >= 12 or len(living) < 2:
             return
-        if len(living) >= 10 or len(living) == 0:
+        if (now - self._last_natural_birth_at) < 110.0:
             return
-        if (now - self._last_natural_birth_at) < 90.0:
+        min_food = 35.0 if self._has_building("houses") else 48.0
+        if self.civilization.food < min_food:
             return
-        avg_mood = sum(b.needs.mood for b in living) / len(living)
-        if self.civilization.food >= 55.0 and avg_mood >= 70.0:
-            self._last_natural_birth_at = now
-            new_b = self.spawn_being(
-                CreateBeingRequest(
-                    origin=f"Nacido en las nuevas casas de {self.civilization.name}",
-                    birthplace="Cabañas del Norte",
+
+        # Buscar una pareja con vínculo positivo y buena salud que pueda decidir si tener un hijo
+        candidates: List[tuple[Being, Being, int]] = []
+        for i in range(len(living)):
+            a = living[i]
+            if a.is_sick or a.needs.health < 60 or a.age_days < 3.0:
+                continue
+            for j in range(i + 1, len(living)):
+                b = living[j]
+                if b.is_sick or b.needs.health < 60 or b.age_days < 3.0:
+                    continue
+                rel = a.relationships.get(b.id)
+                aff = rel.affinity if rel else 0
+                if aff >= 14:
+                    candidates.append((a, b, aff))
+
+        if not candidates:
+            return
+
+        candidates.sort(key=lambda item: item[2], reverse=True)
+        parent_a, parent_b, _ = candidates[0]
+        self._last_natural_birth_at = now
+        self._spawn_bg_task(self._run_family_birth_decision(parent_a.id, parent_b.id, self._generation))
+
+    async def _run_family_birth_decision(self, id_a: str, id_b: str, gen: int) -> None:
+        a = self.beings.get(id_a)
+        b = self.beings.get(id_b)
+        if not a or not b or not a.alive or not b.alive or gen != self._generation:
+            return
+
+        decision = await self.ai.decide_family_birth(a, b, self.civilization)
+        if gen != self._generation or not a.alive or not b.alive:
+            return
+
+        reason = decision.get("reason", "")
+        if not decision.get("want_child"):
+            if reason:
+                a.thought = reason[:130]
+                b.thought = reason[:130]
+                self._add_feed(
+                    f"💭 {a.name} y {b.name} conversaron sobre tener hijos: «{reason}»",
+                    kind="thought",
+                    being_id=a.id,
                 )
+            return
+
+        # ¡Decidieron tener un hijo!
+        child_name = (decision.get("child_name") or "").strip()
+        wish = (decision.get("wish") or "").strip() or (
+            f"Nació por decisión de {a.name} y {b.name} en {self.civilization.name}."
+        )
+        new_b = self.spawn_being(
+            CreateBeingRequest(
+                name=child_name or None,
+                origin=f"Hijo/a de {a.name} y {b.name}",
+                birthplace="Cabañas",
+                starting_story=wish,
             )
-            self._add_feed(
-                f"👶 ¡La prosperidad de {self.civilization.name} trae una nueva vida: {new_b.name}!",
-                kind="birth",
-                being_id=new_b.id,
+        )
+        new_b.age_days = 0.0
+        new_b.life_stage = life_stage_for_age(0.0)
+        new_b.x, new_b.y = _random_point_in_zone("homes", zones=self.zones, world_width=self.world_width, world_height=self.world_height)
+        new_b.target_x, new_b.target_y = new_b.x, new_b.y
+
+        # Vínculos familiares iniciales fuertes
+        for parent in (a, b):
+            parent.relationships[new_b.id] = Relationship(
+                target_id=new_b.id,
+                name=new_b.name,
+                affinity=60,
+                note=f"Mi hijo/a recién nacido/a ({self.format_time()})",
             )
+            new_b.relationships[parent.id] = Relationship(
+                target_id=parent.id,
+                name=parent.name,
+                affinity=60,
+                note=f"Mi madre/padre ({parent.role})",
+            )
+            parent.needs.mood = round(_clamp(parent.needs.mood + 15.0), 1)
+            self._add_memory(parent, f"Decidió junto a {b.name if parent.id == a.id else a.name} traer al mundo a {new_b.name}.", kind="birth")
+
+        self.civilization.food = round(max(0.0, self.civilization.food - 8.0), 1)
+        self._add_feed(
+            f"👶 ¡{a.name} y {b.name} decidieron formar familia! Nació {new_b.name}. «{reason}»",
+            kind="birth",
+            being_id=new_b.id,
+        )
 
     # ------------------------------------------------------------------
     # Decisiones IA y diálogos autónomos

@@ -1314,3 +1314,58 @@ class AIClient:
             "code": pick["code"],
             "ai_source": "fallback",
         }
+
+    async def decide_family_birth(
+        self,
+        parent_a: Being,
+        parent_b: Being,
+        civ: CivilizationState,
+    ) -> Dict[str, Any]:
+        """Los padres deciden con su propia IA si quieren tener un hijo y cómo llamarlo."""
+        rel_ab = parent_a.relationships.get(parent_b.id)
+        affinity = rel_ab.affinity if rel_ab else 15
+        system_prompt = (
+            "Eres el motor de decisiones conscientes de una pareja de habitantes en un mundo 2D vivo. "
+            "Debes decidir de forma realista si sienten que es buen momento para traer una nueva vida al mundo "
+            "según su vínculo, salud, comida disponible y situación de la civilización. "
+            "Responde ÚNICAMENTE con un objeto JSON válido en español con las claves exactas: "
+            '{"want_child": true|false, "child_name": "Nombre corto", "wish": "Deseo o historia inicial breve", '
+            '"reason": "Explicación breve en primera persona plural de por qué deciden sí o no"}.'
+        )
+        user_prompt = (
+            f"Padre/Madre 1: {parent_a.name} ({parent_a.role}, personalidad: {parent_a.circumstances.personality}, "
+            f"salud: {parent_a.needs.health:.0f}, ánimo: {parent_a.needs.mood:.0f}).\n"
+            f"Padre/Madre 2: {parent_b.name} ({parent_b.role}, personalidad: {parent_b.circumstances.personality}, "
+            f"salud: {parent_b.needs.health:.0f}, ánimo: {parent_b.needs.mood:.0f}).\n"
+            f"Afinidad entre ambos: {affinity}.\n"
+            f"Civilización: {self._civ_summary(civ)}.\n"
+            "¿Deciden tener un hijo ahora?"
+        )
+        raw = await self._chat_completion(
+            [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
+            temperature=0.85,
+            max_tokens=180,
+        )
+        parsed = _extract_json_object(raw or "")
+        if parsed and isinstance(parsed.get("want_child"), bool):
+            return {
+                "want_child": bool(parsed["want_child"]),
+                "child_name": _clip(parsed.get("child_name", ""), 28),
+                "wish": _clip(parsed.get("wish", ""), 160),
+                "reason": _clip(parsed.get("reason", ""), 140),
+                "ai_source": f"{self.provider}:{self._effective_model()}",
+            }
+
+        # Fallback autónomo basado en condiciones reales
+        ready = civ.food >= 42.0 and parent_a.needs.health >= 65.0 and parent_b.needs.health >= 65.0 and affinity >= 16
+        return {
+            "want_child": ready,
+            "child_name": "",
+            "wish": f"Nació del vínculo entre {parent_a.name} y {parent_b.name} con el deseo de ver prosperar {civ.name}.",
+            "reason": (
+                "Sentimos que tenemos estabilidad y amor suficientes para recibir una nueva vida."
+                if ready
+                else "Preferimos asegurar un poco más de comida y calma antes de agrandar la familia."
+            ),
+            "ai_source": "fallback",
+        }
