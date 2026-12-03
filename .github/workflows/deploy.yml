@@ -9,6 +9,7 @@ on:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    environment: .env
     steps:
       - name: Desplegar en VPS por SSH
         uses: appleboy/ssh-action@v1.2.0
