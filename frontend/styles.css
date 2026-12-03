@@ -816,7 +816,8 @@ html, body {
   display: flex;
   flex-direction: column;
   height: 100%;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .sidebar-header {
@@ -1275,8 +1276,8 @@ html, body {
 }
 
 .tab-panels {
-  flex: 1;
-  min-height: 0;
+  flex: 1 0 240px;
+  min-height: 240px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1285,7 +1286,7 @@ html, body {
 .tab-panel {
   display: none;
   flex: 1;
-  min-height: 0;
+  min-height: 220px;
   flex-direction: column;
   overflow: hidden;
 }
