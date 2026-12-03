@@ -2151,3 +2151,12 @@ html, body {
   margin: 0;
   padding: 6px 10px 10px;
 }
+
+/* === Priorizar acordeones abiertos y ocultar chat mientras se inspecciona === */
+.circumstances-card {
+  flex-shrink: 0;
+}
+#sidebar-inspector-view:has(details.circumstances-card[open]) .tabs-bar,
+#sidebar-inspector-view:has(details.circumstances-card[open]) .tab-panels {
+  display: none;
+}
