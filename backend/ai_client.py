@@ -151,16 +151,32 @@ class AIClient:
         self.api_key: str = os.getenv("GROQ_API_KEY") or os.getenv("AI_API_KEY") or ""
         self.model: str = os.getenv("AI_MODEL", "openai/gpt-oss-20b")
         self.discovered_model: str = ""
+        self.active_model: str = self.model
         self.connected: bool = False
+
+        # Proveedor de respaldo automático (Failover si el principal se queda sin tokens / 429 / 503)
+        self.backup_base_url: str = _normalize_base_url(os.getenv("AI_BACKUP_BASE_URL", ""))
+        self.backup_api_key: str = (os.getenv("AI_BACKUP_API_KEY") or "").strip()
+        self.backup_model: str = (os.getenv("AI_BACKUP_MODEL") or "").strip()
+
+        if not self.backup_base_url and os.getenv("GEMINI_API_KEY"):
+            self.backup_base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+            self.backup_api_key = os.getenv("GEMINI_API_KEY", "").strip()
+            self.backup_model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+        elif not self.backup_base_url and os.getenv("OPENROUTER_API_KEY"):
+            self.backup_base_url = "https://openrouter.ai/api/v1"
+            self.backup_api_key = os.getenv("OPENROUTER_API_KEY", "").strip()
+            self.backup_model = os.getenv("OPENROUTER_MODEL", "meta-llama/llama-3.3-70b-instruct:free").strip()
+
         self.status_message: str = (
             "Groq configurado por defecto. Ingresá tu API key gratuita de console.groq.com (mientras tanto usa motor autónomo interno)."
             if not self.api_key
             else "Groq configurado desde variables de entorno. Probá la conexión o esperá el primer turno."
         )
 
-        # Control de concurrencia y ritmo para evitar 429 en APIs gratuitas (Groq) o saturar LM Studio
+        # Control de concurrencia, ritmo y cooldown por endpoint (permite failover instantáneo)
         self._semaphore = asyncio.Semaphore(1)
-        self._rate_limit_until: float = 0.0
+        self._endpoint_cooldowns: Dict[str, float] = {}
         self._last_call_ts: float = 0.0
         self._client = httpx.AsyncClient(
             timeout=httpx.Timeout(connect=3.5, read=28.0, write=10.0, pool=5.0)
@@ -177,6 +193,10 @@ class AIClient:
             has_api_key=bool(self.api_key),
             connected=self.connected,
             status_message=self.status_message,
+            backup_base_url=self.backup_base_url,
+            backup_model=self.backup_model,
+            has_backup_api_key=bool(self.backup_api_key),
+            active_model=self.active_model or self.model or self.discovered_model,
         )
 
     def update_config(self, update: AIConfigUpdate) -> AIConfigPublic:
@@ -184,6 +204,13 @@ class AIClient:
         if provider not in PROVIDER_DEFAULT_URLS:
             provider = "internet"
         self.provider = provider
+
+        if update.backup_base_url is not None:
+            self.backup_base_url = _normalize_base_url(update.backup_base_url)
+        if update.backup_api_key is not None and update.backup_api_key.strip() != "":
+            self.backup_api_key = update.backup_api_key.strip()
+        if update.backup_model is not None:
+            self.backup_model = update.backup_model.strip()
 
         if provider == "fallback":
             self.base_url = ""
@@ -204,7 +231,9 @@ class AIClient:
         if update.model is not None:
             self.model = update.model.strip()
 
-        self.status_message = f"Configurado ({self.provider}). Prueba la conexión para verificar."
+        self._endpoint_cooldowns.clear()
+        backup_note = f" + respaldo ({self.backup_model or self.backup_base_url})" if self.backup_base_url else ""
+        self.status_message = f"Configurado ({self.provider}{backup_note}). Prueba la conexión para verificar."
         return self.get_public_config()
 
     def _headers(self, api_key: Optional[str] = None) -> Dict[str, str]:
@@ -323,87 +352,144 @@ class AIClient:
                 self.connected = False
                 return None
 
-        body: Dict[str, Any] = {
-            "model": self._effective_model(),
-            "messages": messages,
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-        }
+        candidates = self._get_candidate_endpoints()
+        if not candidates:
+            return None
 
         async with self._semaphore:
             now = time.monotonic()
-            if now < self._rate_limit_until:
-                return None
-
             # Pequeño espaciado entre llamadas en APIs de internet para respetar ITPM gratuito
             if self.provider == "internet":
                 gap = now - self._last_call_ts
-                if gap < 1.1:
-                    await asyncio.sleep(1.1 - gap)
+                if gap < 1.0:
+                    await asyncio.sleep(1.0 - gap)
 
-            for attempt in range(2):
-                try:
-                    self._last_call_ts = time.monotonic()
-                    resp = await self._client.post(
-                        f"{self.base_url}/chat/completions",
-                        headers=self._headers(),
-                        json=body,
-                    )
-                    if resp.status_code == 429:
-                        wait_s = 2.0
-                        m_ms = re.search(r"try again in\s+(\d+(?:\.\d+)?)ms", resp.text, re.IGNORECASE)
-                        m_s = re.search(r"try again in\s+(\d+(?:\.\d+)?)s", resp.text, re.IGNORECASE)
-                        if m_ms:
-                            wait_s = float(m_ms.group(1)) / 1000.0 + 0.25
-                        elif m_s:
-                            wait_s = float(m_s.group(1)) + 0.35
+            for ep in candidates:
+                ep_key = f"{ep['base_url']}|{ep['model']}"
+                if time.monotonic() < self._endpoint_cooldowns.get(ep_key, 0.0):
+                    continue
 
-                        if attempt == 0 and wait_s <= 3.5:
-                            await asyncio.sleep(wait_s)
-                            continue
+                body: Dict[str, Any] = {
+                    "model": ep["model"],
+                    "messages": messages,
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                }
 
-                        cooldown = min(20.0, max(5.0, wait_s))
-                        self._rate_limit_until = time.monotonic() + cooldown
-                        self.status_message = f"Límite temporal 429 ({self._effective_model()}), reanudando en {int(cooldown)}s"
+                for attempt in range(2):
+                    try:
+                        self._last_call_ts = time.monotonic()
+                        resp = await self._client.post(
+                            f"{ep['base_url']}/chat/completions",
+                            headers=self._headers(ep["api_key"]),
+                            json=body,
+                        )
+                        if resp.status_code == 429:
+                            wait_s = 2.0
+                            m_ms = re.search(r"try again in\s+(\d+(?:\.\d+)?)ms", resp.text, re.IGNORECASE)
+                            m_s = re.search(r"try again in\s+(\d+(?:\.\d+)?)s", resp.text, re.IGNORECASE)
+                            if m_ms:
+                                wait_s = float(m_ms.group(1)) / 1000.0 + 0.25
+                            elif m_s:
+                                wait_s = float(m_s.group(1)) + 0.35
+
+                            # Si es el único endpoint y la espera es muy corta, reintentamos; si hay respaldo, saltamos directo!
+                            if attempt == 0 and wait_s <= 1.5 and len(candidates) == 1:
+                                await asyncio.sleep(wait_s)
+                                continue
+
+                            cooldown = min(45.0, max(12.0, wait_s))
+                            self._endpoint_cooldowns[ep_key] = time.monotonic() + cooldown
+                            error_journal.record(
+                                source="ai_client",
+                                message=f"Rate limit HTTP 429 en {ep['label']} ({ep['model']}): pausa {int(cooldown)}s, probando respaldo",
+                                details=resp.text[:500],
+                                level="warning",
+                            )
+                            break  # Pasar al siguiente modelo/proveedor de respaldo
+
+                        if resp.status_code >= 400:
+                            cooldown = 30.0 if resp.status_code >= 500 else 60.0
+                            self._endpoint_cooldowns[ep_key] = time.monotonic() + cooldown
+                            error_journal.record(
+                                source="ai_client",
+                                message=f"HTTP {resp.status_code} en {ep['label']} ({ep['model']}), probando respaldo",
+                                details=resp.text[:500],
+                                level="warning" if len(candidates) > 1 else "error",
+                            )
+                            break  # Pasar al siguiente proveedor
+
+                        data = resp.json()
+                        choices = data.get("choices") or []
+                        if not choices:
+                            break
+                        content = choices[0].get("message", {}).get("content", "")
+                        if content:
+                            self.connected = True
+                            self.active_model = ep["model"]
+                            self.status_message = f"Conectado ({ep['label']}: {ep['model']})"
+                            return str(content).strip()
+                        break
+                    except Exception as exc:
+                        self._endpoint_cooldowns[ep_key] = time.monotonic() + 25.0
                         error_journal.record(
                             source="ai_client",
-                            message=f"Rate limit HTTP 429 ({self._effective_model()}): pausa automática {int(cooldown)}s",
-                            details=resp.text[:600],
-                            level="warning",
+                            message=f"Excepción en {ep['label']} ({ep['base_url']}): {exc}",
+                            exc=exc,
+                            level="warning" if len(candidates) > 1 else "error",
                         )
-                        return None
+                        break
 
-                    if resp.status_code >= 400:
-                        self.connected = False
-                        self.status_message = f"Error HTTP {resp.status_code} del LLM (usando fallback)"
-                        error_journal.record(
-                            source="ai_client",
-                            message=f"LLM devolvió HTTP {resp.status_code} ({self._effective_model()})",
-                            details=resp.text[:600],
-                            level="error",
-                        )
-                        return None
-
-                    data = resp.json()
-                    choices = data.get("choices") or []
-                    if not choices:
-                        return None
-                    content = choices[0].get("message", {}).get("content", "")
-                    if content:
-                        self.connected = True
-                        self.status_message = f"Conectado ({self.provider}: {self._effective_model()})"
-                        return str(content).strip()
-                    return None
-                except Exception as exc:
-                    self.connected = False
-                    error_journal.record(
-                        source="ai_client",
-                        message=f"Excepción llamando al LLM ({self.base_url}): {exc}",
-                        exc=exc,
-                        level="error",
-                    )
-                    return None
+            self.status_message = "Todos los proveedores LLM en pausa temporal (usando motor autónomo)"
             return None
+
+    def _get_candidate_endpoints(self) -> List[Dict[str, str]]:
+        """Construye la cadena de failover: principal -> 2do modelo Groq (si aplica) -> respaldo configurado -> env extras."""
+        chain: List[Dict[str, str]] = []
+        seen: set[str] = set()
+
+        def add_ep(base_url: str, api_key: str, model: str, label: str) -> None:
+            url = _normalize_base_url(base_url)
+            mod = (model or "").strip()
+            if not url or not mod:
+                return
+            key = f"{url}|{mod}"
+            if key in seen:
+                return
+            seen.add(key)
+            chain.append({"base_url": url, "api_key": api_key or "", "model": mod, "label": label})
+
+        primary_model = self._effective_model()
+        if self.base_url:
+            add_ep(self.base_url, self.api_key, primary_model, self.provider)
+
+        # Si el principal es Groq, aprovechar automáticamente el 2do modelo gratis de Groq (cuota separada por modelo!)
+        if "api.groq.com" in (self.base_url or "") and self.api_key:
+            alt_groq = "qwen/qwen3.8-27b" if primary_model != "qwen/qwen3.8-27b" else "openai/gpt-oss-20b"
+            add_ep(self.base_url, self.api_key, alt_groq, "groq-alt")
+
+        # Respaldo configurado explícitamente (ej. Gemini, OpenRouter, LM Studio)
+        if self.backup_base_url and self.backup_model:
+            add_ep(self.backup_base_url, self.backup_api_key, self.backup_model, "respaldo")
+
+        # Respaldos adicionales automáticos desde variables de entorno si existen
+        env_gemini = (os.getenv("GEMINI_API_KEY") or "").strip()
+        if env_gemini:
+            add_ep(
+                "https://generativelanguage.googleapis.com/v1beta/openai",
+                env_gemini,
+                (os.getenv("GEMINI_MODEL") or "gemini-2.5-flash").strip(),
+                "gemini-env",
+            )
+        env_openrouter = (os.getenv("OPENROUTER_API_KEY") or "").strip()
+        if env_openrouter:
+            add_ep(
+                "https://openrouter.ai/api/v1",
+                env_openrouter,
+                (os.getenv("OPENROUTER_MODEL") or "meta-llama/llama-3.3-70b-instruct:free").strip(),
+                "openrouter-env",
+            )
+        return chain
 
     # ------------------------------------------------------------------
     # 1. Decisión autónoma de un muñequito

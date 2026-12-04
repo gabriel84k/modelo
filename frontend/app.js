@@ -1733,6 +1733,8 @@ els.btnOpenAi.addEventListener("click", async () => {
   els.aiTestResult.classList.add("hidden");
   els.aiDetectedWrap.classList.add("hidden");
   els.aiApiKey.value = "";
+  const backupKeyEl = $("ai-backup-key");
+  if (backupKeyEl) backupKeyEl.value = "";
   openModal(els.modalAi);
 
   try {
@@ -1746,9 +1748,27 @@ els.btnOpenAi.addEventListener("click", async () => {
     } else {
       els.aiApiKey.placeholder = "sk-... (opcional para modelos locales)";
     }
+    const backupUrlEl = $("ai-backup-url");
+    const backupModelEl = $("ai-backup-model");
+    if (backupUrlEl) backupUrlEl.value = cfg.backup_base_url ?? "";
+    if (backupModelEl) backupModelEl.value = cfg.backup_model ?? "";
+    if (backupKeyEl) {
+      backupKeyEl.placeholder = cfg.has_backup_api_key
+        ? "•••••••• (API key respaldo guardada)"
+        : "AIza... (clave de Gemini / OpenRouter)";
+    }
   } catch (err) {
     console.warn("Could not load /api/ai/config:", err);
   }
+});
+
+document.querySelectorAll(".backup-preset-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const backupUrlEl = $("ai-backup-url");
+    const backupModelEl = $("ai-backup-model");
+    if (backupUrlEl) backupUrlEl.value = btn.dataset.burl || "";
+    if (backupModelEl) backupModelEl.value = btn.dataset.bmodel || "";
+  });
 });
 
 els.btnAiTest.addEventListener("click", async () => {
@@ -1810,9 +1830,13 @@ els.aiConfigForm.addEventListener("submit", async (e) => {
     provider,
     base_url: provider === "fallback" ? "" : els.aiBaseUrl.value.trim(),
     model: provider === "fallback" ? "" : els.aiModel.value.trim(),
+    backup_base_url: $("ai-backup-url")?.value.trim() || "",
+    backup_model: $("ai-backup-model")?.value.trim() || "",
   };
   const keyVal = els.aiApiKey.value.trim();
   if (keyVal) payload.api_key = keyVal;
+  const backupKeyVal = $("ai-backup-key")?.value.trim() || "";
+  if (backupKeyVal) payload.backup_api_key = backupKeyVal;
 
   try {
     let updated = await apiJson("/api/ai/config", {

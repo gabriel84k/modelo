@@ -458,6 +458,32 @@
             <select id="ai-model-select"></select>
           </div>
 
+          <details class="circumstances-card" style="margin: 4px 0;">
+            <summary>🔄 IA de Respaldo Automático (Failover si se acaban los tokens)</summary>
+            <div class="circumstances-body" style="padding-top: 8px; gap: 8px;">
+              <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                <button type="button" class="btn btn-ghost btn-xs backup-preset-btn" data-burl="https://generativelanguage.googleapis.com/v1beta/openai" data-bmodel="gemini-2.5-flash">✨ Gemini</button>
+                <button type="button" class="btn btn-ghost btn-xs backup-preset-btn" data-burl="https://openrouter.ai/api/v1" data-bmodel="meta-llama/llama-3.3-70b-instruct:free">🌐 OpenRouter Free</button>
+                <button type="button" class="btn btn-ghost btn-xs backup-preset-btn" data-burl="http://localhost:1234/v1" data-bmodel="">💻 LM Studio</button>
+                <button type="button" class="btn btn-ghost btn-xs backup-preset-btn" data-burl="" data-bmodel="">✕ Quitar</button>
+              </div>
+              <div class="field">
+                <label for="ai-backup-url">Base URL de Respaldo</label>
+                <input id="ai-backup-url" type="text" placeholder="Ej. https://generativelanguage.googleapis.com/v1beta/openai" />
+              </div>
+              <div class="form-row-2">
+                <div class="field">
+                  <label for="ai-backup-key">API Key de Respaldo</label>
+                  <input id="ai-backup-key" type="password" placeholder="AIza... (o vacío para mantenerla)" autocomplete="off" />
+                </div>
+                <div class="field">
+                  <label for="ai-backup-model">Modelo de Respaldo</label>
+                  <input id="ai-backup-model" type="text" placeholder="Ej. gemini-2.5-flash" autocomplete="off" />
+                </div>
+              </div>
+            </div>
+          </details>
+
           <div id="ai-test-result" class="test-result hidden"></div>
 
           <div class="modal-footer modal-footer-between">

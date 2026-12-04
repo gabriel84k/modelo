@@ -337,6 +337,10 @@ class AIConfigPublic(BaseModel):
     has_api_key: bool = False
     connected: bool = False
     status_message: str = "Sin probar"
+    backup_base_url: str = ""
+    backup_model: str = ""
+    has_backup_api_key: bool = False
+    active_model: str = ""
 
 
 class AIConfigUpdate(BaseModel):
@@ -344,6 +348,9 @@ class AIConfigUpdate(BaseModel):
     base_url: str = ""
     api_key: Optional[str] = None
     model: str = ""
+    backup_base_url: Optional[str] = None
+    backup_api_key: Optional[str] = None
+    backup_model: Optional[str] = None
 
 
 class AITestRequest(BaseModel):
