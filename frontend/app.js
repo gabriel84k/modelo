@@ -66,6 +66,7 @@ const state = {
   lastListKey: "",
   lastProposalsKey: "",
   lastPluginsKey: "",
+  lastCustomCss: null,
 };
 
 // --- DOM Elements ---
@@ -107,6 +108,8 @@ const els = {
   civMaterials: $("civ-materials"),
   civScience: $("civ-science"),
   civCrops: $("civ-crops"),
+  civTrees: $("civ-trees"),
+  civFirewood: $("civ-firewood"),
   civAlive: $("civ-alive"),
   civDeceased: $("civ-deceased"),
   civBuildingsCount: $("civ-buildings-count"),
@@ -125,6 +128,8 @@ const els = {
   civTabBtns: Array.from(document.querySelectorAll(".civ-tab-btn")),
   civPanelBuildings: $("civ-panel-buildings"),
   civPanelCouncil: $("civ-panel-council"),
+  civPanelFactions: $("civ-panel-factions"),
+  civPanelLibrary: $("civ-panel-library"),
   civPanelDiscoveries: $("civ-panel-discoveries"),
   civPanelInventions: $("civ-panel-inventions"),
   civPanelUniverse: $("civ-panel-universe"),
@@ -137,6 +142,12 @@ const els = {
   civLawsList: $("civ-laws-list"),
   civGoalsDoneCount: $("civ-goals-done-count"),
   civCompletedGoalsList: $("civ-completed-goals-list"),
+  civFactionsGrid: $("civ-factions-grid"),
+  btnTriggerVote: $("btn-trigger-vote"),
+  civVotesCount: $("civ-votes-count"),
+  civVotesList: $("civ-votes-list"),
+  civBooksCount: $("civ-books-count"),
+  civBooksList: $("civ-books-list"),
   civDiscoveriesList: $("civ-discoveries-list"),
   civInventionsList: $("civ-inventions-list"),
   civPluginsCount: $("civ-plugins-count"),
@@ -146,6 +157,12 @@ const els = {
   toggleWebResearch: $("toggle-web-research"),
   toggleSelfEvolution: $("toggle-self-evolution"),
   worldRulesBar: $("world-rules-bar"),
+  livingWorldTheme: $("living-world-theme"),
+  civThemeName: $("civ-theme-name"),
+  civThemeAuthor: $("civ-theme-author"),
+  civCustomCssPreview: $("civ-custom-css-preview"),
+  btnEvolveStyle: $("btn-evolve-style"),
+  btnResetStyle: $("btn-reset-style"),
 
   // Sidebar
   sidebarListView: $("sidebar-list-view"),
@@ -157,6 +174,7 @@ const els = {
   inspectorName: $("inspector-name"),
   inspectorStage: $("inspector-stage"),
   inspectorRole: $("inspector-role"),
+  inspectorFaction: $("inspector-faction"),
   inspectorAge: $("inspector-age"),
   inspectorZone: $("inspector-zone"),
   inspectorSickBanner: $("inspector-sick-banner"),
@@ -168,6 +186,8 @@ const els = {
   btnBeingResearch: $("btn-being-research"),
   btnBeingInspectCode: $("btn-being-inspect-code"),
   btnBeingCreatePlugin: $("btn-being-create-plugin"),
+  btnBeingWriteBook: $("btn-being-write-book"),
+  inspectorInventory: $("inspector-inventory"),
   inspectorThinking: $("inspector-thinking"),
   inspectorThought: $("inspector-thought"),
   inspectorGoal: $("inspector-goal"),
@@ -186,6 +206,8 @@ const els = {
   chatForm: $("chat-form"),
   chatInput: $("chat-input"),
   chatSendBtn: $("chat-send-btn"),
+  btnVoiceMic: $("btn-voice-mic"),
+  btnVoiceTts: $("btn-voice-tts"),
   memoriesList: $("memories-list"),
   relationsList: $("relations-list"),
 
@@ -464,9 +486,25 @@ function renderCivilizationHud(civ, aliveCount, beings) {
   els.civMaterials.textContent = String(materials);
   els.civScience.textContent = String(science);
   els.civCrops.textContent = String(crops);
+  const eco = c.ecosystem || {};
+  if (els.civTrees) {
+    els.civTrees.textContent = `${Math.round(eco.trees ?? 0)}/${Math.round(eco.max_trees ?? 25)}`;
+  }
+  if (els.civFirewood) {
+    els.civFirewood.textContent = String(Math.round(eco.firewood ?? 0));
+  }
   els.civAlive.textContent = String(aliveCount);
   els.civDeceased.textContent = String(deadCount);
   els.civBuildingsCount.textContent = String(buildings.length);
+
+  // Live AI-Authored Aesthetic CSS Evolution
+  const nextCss = c.custom_css || "";
+  if (nextCss !== state.lastCustomCss) {
+    state.lastCustomCss = nextCss;
+    if (els.livingWorldTheme) {
+      els.livingWorldTheme.textContent = nextCss;
+    }
+  }
 
   // If Civilization modal is open, keep it live-updated
   if (!els.modalCiv.classList.contains("hidden")) {
@@ -594,6 +632,88 @@ function renderCivilizationModal(civ) {
       .join("");
   }
 
+  // Living Library Books
+  const books = c.library_books || [];
+  if (els.civBooksCount) els.civBooksCount.textContent = String(books.length);
+  if (els.civBooksList) {
+    if (!books.length) {
+      els.civBooksList.innerHTML = `<div class="empty-hint">Aún no se han escrito libros. Selecciona un habitante y pulsa «📖 Escribir Libro».</div>`;
+    } else {
+      els.civBooksList.innerHTML = [...books]
+        .reverse()
+        .map(
+          (bk) => `
+          <div class="civ-item-card">
+            <div class="civ-item-top">
+              <span>📖 ${escapeHtml(bk.title || "Crónica sin título")}</span>
+              <span class="relation-score">👁️ ${Number(bk.reads ?? 0)} lecturas</span>
+            </div>
+            <div class="civ-item-sub">
+              Por <strong>${escapeHtml(bk.author || "Autor")}</strong>${bk.author_role ? ` (${escapeHtml(bk.author_role)})` : ""}${bk.faction ? ` · ${escapeHtml(bk.faction)}` : ""} · ${escapeHtml(bk.written_at || "")}
+            </div>
+            <div class="book-content">«${escapeHtml(bk.content || "")}»</div>
+          </div>
+        `
+        )
+        .join("");
+    }
+  }
+
+  // Factions & Votes
+  const factions = c.factions || [];
+  if (els.civFactionsGrid) {
+    if (!factions.length) {
+      els.civFactionsGrid.innerHTML = `<div class="empty-hint">Aún no se han formado facciones.</div>`;
+    } else {
+      els.civFactionsGrid.innerHTML = factions
+        .map((f) => {
+          const membersCount = Array.isArray(f.members) ? f.members.length : Number(f.members ?? 0);
+          return `
+            <div class="faction-card">
+              <div class="faction-head">
+                <span class="faction-title">
+                  <span class="faction-dot" style="background:${escapeHtml(f.color || "#38bdf8")}"></span>
+                  ${escapeHtml(f.name)}
+                </span>
+                <span class="relation-score">👥 ${membersCount}</span>
+              </div>
+              <div class="faction-motto">«${escapeHtml(f.motto || f.philosophy || "")}»</div>
+            </div>
+          `;
+        })
+        .join("");
+    }
+  }
+
+  const votes = c.votes || [];
+  if (els.civVotesCount) els.civVotesCount.textContent = String(votes.length);
+  if (els.civVotesList) {
+    if (!votes.length) {
+      els.civVotesList.innerHTML = `<div class="empty-hint">Todavía no se ha celebrado ninguna votación popular. Pulsa «🗳️ Convocar Votación».</div>`;
+    } else {
+      els.civVotesList.innerHTML = [...votes]
+        .reverse()
+        .map((v) => {
+          const badge = v.passed
+            ? `<span class="civ-status-pill done">Aprobada</span>`
+            : `<span class="civ-status-pill rejected">Rechazada</span>`;
+          return `
+            <div class="civ-item-card">
+              <div class="civ-item-top">
+                <span>🗳️ ${escapeHtml(v.topic || "Propuesta")}</span>
+                ${badge}
+              </div>
+              <div class="civ-item-sub">
+                Propuesto por <strong>${escapeHtml(v.proposed_by || "Ciudadano")}</strong>${v.faction ? ` (${escapeHtml(v.faction)})` : ""} · 👍 ${Number(v.votes_for ?? 0)} vs 👎 ${Number(v.votes_against ?? 0)} · ${escapeHtml(v.time || "")}
+              </div>
+              ${v.summary ? `<div style="font-size:12px;color:#e2e8f0;line-height:1.4">${escapeHtml(v.summary)}</div>` : ""}
+            </div>
+          `;
+        })
+        .join("");
+    }
+  }
+
   // Inventions
   const inventions = c.inventions || [];
   if (!inventions.length) {
@@ -636,6 +756,21 @@ function renderCivilizationModal(civ) {
   els.worldRulesBar.innerHTML = ruleItems
     .map(([label, val]) => `<span class="rule-chip">${label}<strong>${Number(val ?? 1).toFixed(2)}x</strong></span>`)
     .join("");
+
+  // Aesthetic CSS Evolution card
+  if (els.civThemeName) {
+    els.civThemeName.textContent = c.theme_name || "Estilo Original";
+  }
+  if (els.civThemeAuthor) {
+    els.civThemeAuthor.textContent = c.theme_author
+      ? `Diseñado por ${c.theme_author}`
+      : "Diseño base del terrario";
+  }
+  if (els.civCustomCssPreview) {
+    els.civCustomCssPreview.textContent = c.custom_css?.trim()
+      ? c.custom_css
+      : "/* Sin estilos personalizados activos */";
+  }
 
   // Sandboxed AI-Authored World Plugins
   const plugins = c.plugins || [];
@@ -912,6 +1047,9 @@ function renderInspector(being) {
   els.inspectorName.textContent = being.name || "Habitante";
   els.inspectorStage.textContent = being.life_stage || "Joven";
   els.inspectorRole.textContent = being.role || "Habitante";
+  if (els.inspectorFaction) {
+    els.inspectorFaction.textContent = being.faction || "Independiente";
+  }
   els.inspectorAge.textContent = `${Number(being.age_days ?? 1).toFixed(1)} días`;
   els.inspectorZone.textContent = getZoneName(being.zone);
 
@@ -985,6 +1123,21 @@ function renderInspector(being) {
       barEl.style.width = `${val}%`;
       barEl.className = `need-fill ${val >= 60 ? "high" : val >= 30 ? "mid" : "low"}`;
     }
+  }
+
+  // Compact Inventory Chips
+  if (els.inspectorInventory) {
+    const inv = being.inventory || {};
+    const invItems = [
+      ["🌾 Trigo", inv.trigo],
+      ["🍞 Pan", inv.pan],
+      ["🪵 Madera", inv.madera],
+      ["🌿 Hierbas", inv.hierbas],
+      ["⚒️ Herramientas", inv.herramientas],
+    ];
+    els.inspectorInventory.innerHTML = invItems
+      .map(([label, qty]) => `<span class="inventory-chip">${label} <strong>${Math.round(qty ?? 0)}</strong></span>`)
+      .join("");
   }
 
   // Tabs content
@@ -1360,6 +1513,9 @@ els.chatForm.addEventListener("submit", async (e) => {
       state.lastChatKey = "";
       renderInspector(res.being);
     }
+    if (res?.reply) {
+      speakBeingReply(res.reply, res.being || being);
+    }
   } catch (err) {
     showToast(`Error al hablar: ${err.message}`, "error");
     tempBubble.remove();
@@ -1444,6 +1600,8 @@ function setCivTab(tab) {
   els.civTabBtns.forEach((b) => b.classList.toggle("active", b.dataset.civTab === tab));
   els.civPanelBuildings.classList.toggle("active", tab === "buildings");
   if (els.civPanelCouncil) els.civPanelCouncil.classList.toggle("active", tab === "council");
+  if (els.civPanelFactions) els.civPanelFactions.classList.toggle("active", tab === "factions");
+  if (els.civPanelLibrary) els.civPanelLibrary.classList.toggle("active", tab === "library");
   els.civPanelDiscoveries.classList.toggle("active", tab === "discoveries");
   els.civPanelInventions.classList.toggle("active", tab === "inventions");
   els.civPanelUniverse.classList.toggle("active", tab === "universe");
@@ -1505,6 +1663,57 @@ els.toggleWebResearch.addEventListener("change", () => {
 els.toggleSelfEvolution.addEventListener("change", () => {
   updateCivSettings({ self_evolution_enabled: els.toggleSelfEvolution.checked });
 });
+
+// Live Aesthetic CSS Evolution Buttons
+if (els.btnEvolveStyle) {
+  els.btnEvolveStyle.addEventListener("click", async () => {
+    els.btnEvolveStyle.disabled = true;
+    const prev = els.btnEvolveStyle.textContent;
+    els.btnEvolveStyle.textContent = "⏳ Diseñando...";
+    try {
+      const selected = (state.snapshot?.beings || []).find(
+        (b) => b.id === state.selectedId && b.alive !== false
+      );
+      const payload = selected ? { being_id: selected.id } : {};
+      const res = await apiJson("/api/world/evolve-style", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      if (typeof res?.custom_css === "string" && els.livingWorldTheme) {
+        state.lastCustomCss = res.custom_css;
+        els.livingWorldTheme.textContent = res.custom_css;
+      }
+      showToast(
+        `🎨 Nueva estética «${res?.theme_name || "Evolución"}» por ${res?.theme_author || "un habitante"}`,
+        "success"
+      );
+    } catch (err) {
+      showToast(`Error al rediseñar estética: ${err.message}`, "error");
+    } finally {
+      els.btnEvolveStyle.disabled = false;
+      els.btnEvolveStyle.textContent = prev;
+    }
+  });
+}
+
+if (els.btnResetStyle) {
+  els.btnResetStyle.addEventListener("click", async () => {
+    els.btnResetStyle.disabled = true;
+    try {
+      await apiJson("/api/world/reset-style", {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      state.lastCustomCss = "";
+      if (els.livingWorldTheme) els.livingWorldTheme.textContent = "";
+      showToast("↩ Estilo original restaurado", "info");
+    } catch (err) {
+      showToast(`Error al restaurar estilo: ${err.message}`, "error");
+    } finally {
+      els.btnResetStyle.disabled = false;
+    }
+  });
+}
 
 // Plugin Enable / Disable Toggle
 els.civPluginsList.addEventListener("click", async (e) => {
@@ -1635,6 +1844,174 @@ els.btnBeingCreatePlugin.addEventListener("click", async () => {
     els.btnBeingCreatePlugin.textContent = prevText;
   }
 });
+
+// Write Book to Living Library
+if (els.btnBeingWriteBook) {
+  els.btnBeingWriteBook.addEventListener("click", async () => {
+    const beingId = state.selectedId;
+    if (!beingId) return;
+    els.btnBeingWriteBook.disabled = true;
+    const prevText = els.btnBeingWriteBook.textContent;
+    els.btnBeingWriteBook.textContent = "⏳ Escribiendo...";
+    try {
+      const res = await apiJson(`/api/beings/${encodeURIComponent(beingId)}/write-book`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      const bk = res?.book;
+      if (bk?.title) {
+        showToast(`📖 Nuevo libro en la Biblioteca Viva: «${bk.title}»`, "success");
+      } else {
+        showToast(res?.message || "Libro añadido a la Biblioteca Viva", "info");
+      }
+    } catch (err) {
+      showToast(`Error al escribir libro: ${err.message}`, "error");
+    } finally {
+      els.btnBeingWriteBook.disabled = false;
+      els.btnBeingWriteBook.textContent = prevText;
+    }
+  });
+}
+
+// Popular Vote
+if (els.btnTriggerVote) {
+  els.btnTriggerVote.addEventListener("click", async () => {
+    els.btnTriggerVote.disabled = true;
+    const prev = els.btnTriggerVote.textContent;
+    els.btnTriggerVote.textContent = "⏳ Votando...";
+    try {
+      const res = await apiJson("/api/civilization/vote", {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      const v = res?.vote;
+      if (v) {
+        showToast(
+          `🗳️ ${v.topic}: ${v.passed ? "Aprobada" : "Rechazada"} (👍 ${v.votes_for} vs 👎 ${v.votes_against})`,
+          v.passed ? "success" : "info"
+        );
+      } else {
+        showToast(res?.message || "Votación celebrada", "info");
+      }
+    } catch (err) {
+      showToast(`Error al convocar votación: ${err.message}`, "error");
+    } finally {
+      els.btnTriggerVote.disabled = false;
+      els.btnTriggerVote.textContent = prev;
+    }
+  });
+}
+
+// --- Voice Chat (Web Speech API: SpeechRecognition + speechSynthesis) ---
+let voiceTtsEnabled = false;
+let speechRecognition = null;
+let isListeningMic = false;
+
+function speakBeingReply(text, being) {
+  if (!voiceTtsEnabled || !("speechSynthesis" in window) || !text) return;
+  try {
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    const voices = window.speechSynthesis.getVoices();
+    const esVoice =
+      voices.find((v) => v.lang?.toLowerCase().startsWith("es-ar")) ||
+      voices.find((v) => v.lang?.toLowerCase().startsWith("es-es")) ||
+      voices.find((v) => v.lang?.toLowerCase().startsWith("es"));
+    if (esVoice) utter.voice = esVoice;
+    utter.lang = esVoice?.lang || "es-ES";
+    utter.rate = 1.03;
+
+    // Slight deterministic pitch variation per character
+    const seedStr = String(being?.name || being?.id || "ser");
+    let hash = 0;
+    for (let i = 0; i < seedStr.length; i++) {
+      hash = (hash * 31 + seedStr.charCodeAt(i)) % 1000;
+    }
+    utter.pitch = 0.85 + (hash % 41) / 100; // 0.85 .. 1.25
+    window.speechSynthesis.speak(utter);
+  } catch (err) {
+    console.warn("speechSynthesis error:", err);
+  }
+}
+
+if (els.btnVoiceTts) {
+  if (!("speechSynthesis" in window)) {
+    els.btnVoiceTts.disabled = true;
+    els.btnVoiceTts.title = "Tu navegador no soporta síntesis de voz";
+  } else {
+    els.btnVoiceTts.addEventListener("click", () => {
+      voiceTtsEnabled = !voiceTtsEnabled;
+      els.btnVoiceTts.textContent = voiceTtsEnabled ? "🔊" : "🔇";
+      els.btnVoiceTts.classList.toggle("active", voiceTtsEnabled);
+      els.btnVoiceTts.setAttribute("aria-pressed", String(voiceTtsEnabled));
+      if (!voiceTtsEnabled) {
+        window.speechSynthesis.cancel();
+      }
+      showToast(voiceTtsEnabled ? "🔊 Voz del muñequito activada" : "🔇 Voz silenciada", "info");
+    });
+  }
+}
+
+if (els.btnVoiceMic) {
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRec) {
+    els.btnVoiceMic.disabled = true;
+    els.btnVoiceMic.title = "Tu navegador no soporta reconocimiento de voz (usa Chrome/Edge)";
+  } else {
+    els.btnVoiceMic.addEventListener("click", () => {
+      if (!state.selectedId) return;
+      const selected = (state.snapshot?.beings || []).find((b) => b.id === state.selectedId);
+      if (selected?.alive === false) {
+        showToast("No se puede hablar por voz con un habitante fallecido.", "info");
+        return;
+      }
+
+      if (isListeningMic && speechRecognition) {
+        speechRecognition.stop();
+        return;
+      }
+
+      try {
+        const rec = new SpeechRec();
+        speechRecognition = rec;
+        rec.lang = "es-AR";
+        rec.interimResults = false;
+        rec.maxAlternatives = 1;
+
+        rec.onstart = () => {
+          isListeningMic = true;
+          els.btnVoiceMic.classList.add("listening");
+          els.chatInput.placeholder = "🎤 Escuchando... habla ahora";
+        };
+
+        rec.onresult = (ev) => {
+          const transcript = ev.results?.[0]?.[0]?.transcript?.trim();
+          if (transcript) {
+            els.chatInput.value = transcript;
+            els.chatForm.requestSubmit();
+          }
+        };
+
+        rec.onerror = (ev) => {
+          const msg = ev.error === "not-allowed"
+            ? "Permiso de micrófono denegado."
+            : `No se pudo reconocer voz (${ev.error}).`;
+          showToast(msg, "error");
+        };
+
+        rec.onend = () => {
+          isListeningMic = false;
+          els.btnVoiceMic.classList.remove("listening");
+          els.chatInput.placeholder = "Háblale como observador...";
+        };
+
+        rec.start();
+      } catch (err) {
+        showToast(`Error de micrófono: ${err.message}`, "error");
+      }
+    });
+  }
+}
 
 // --- Spawn Being Modal ---
 els.btnOpenSpawn.addEventListener("click", () => openModal(els.modalSpawn));

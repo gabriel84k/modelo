@@ -12,7 +12,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
-from .ai_client import AIClient
+from .ai_client import AIClient, sanitize_custom_css
 from .error_log import error_journal
 from .models import (
     ACTION_LABELS,
@@ -20,6 +20,7 @@ from .models import (
     BUILDING_BLUEPRINTS,
     Being,
     BirthCircumstances,
+    BookEntry,
     Building,
     ChatMessage,
     CivGoal,
@@ -28,7 +29,9 @@ from .models import (
     CodeProposal,
     CreateBeingRequest,
     DISCOVERY_MILESTONES,
+    EcosystemState,
     FRONTIER_ZONE_POOL,
+    FactionInfo,
     FeedItem,
     HAIR_COLORS,
     Invention,
@@ -39,14 +42,17 @@ from .models import (
     Relationship,
     SEASONS,
     STARTER_PROFILES,
+    VoteRecord,
     WORLD_HEIGHT,
     WORLD_WIDTH,
+    WildlifeEntity,
     WorldPluginInfo,
     WorldRules,
     WorldSnapshot,
     ZONES,
     ZONES_BY_ID,
     Zone,
+    default_factions,
     initial_needs_for_origin,
     life_stage_for_age,
     random_circumstances,
@@ -136,10 +142,15 @@ class WorldSimulation:
         self._last_auto_research_at: float = time.monotonic() - 35.0
         self._last_auto_inspect_at: float = time.monotonic() - 40.0
         self._last_auto_plugin_at: float = time.monotonic() - 60.0
+        self._last_auto_style_at: float = time.monotonic() - 20.0
         self._last_auto_expand_at: float = time.monotonic() - 45.0
         self._last_council_at: float = time.monotonic() - 75.0
         self._last_world_cycle_at: float = time.monotonic() - 30.0
         self._last_building_plan_at: float = 0.0
+        self._last_vote_at: float = time.monotonic() - 90.0
+        self._last_trade_at: float = 0.0
+        self._last_book_read_at: Dict[str, float] = {}
+        self._testament_written: Set[str] = set()
         self._thinking_since: Dict[str, float] = {}
         self._planning_building: bool = False
         self._running_council: bool = False
@@ -182,7 +193,69 @@ class WorldSimulation:
             discoveries=[],
             buildings=first_two,
             deceased=[],
+            factions=default_factions(),
+            ecosystem=EcosystemState(
+                trees=24,
+                max_trees=36,
+                firewood=25.0,
+                winter_severity=0.0,
+                wildlife=self._init_wildlife(),
+            ),
         )
+
+    def _init_wildlife(self) -> List[WildlifeEntity]:
+        entities: List[WildlifeEntity] = []
+        # 4 aves volando por todo el cielo del mapa
+        for i in range(4):
+            angle = random.uniform(0, math.tau)
+            speed = random.uniform(28.0, 44.0)
+            entities.append(
+                WildlifeEntity(
+                    id=f"bird_{i + 1}",
+                    kind="bird",
+                    x=round(random.uniform(80.0, self.world_width - 80.0), 1),
+                    y=round(random.uniform(70.0, self.world_height - 70.0), 1),
+                    vx=round(math.cos(angle) * speed, 2),
+                    vy=round(math.sin(angle) * speed, 2),
+                )
+            )
+        # 3 ciervos pastando cerca del bosque (960, 600)
+        for i in range(3):
+            entities.append(
+                WildlifeEntity(
+                    id=f"deer_{i + 1}",
+                    kind="deer",
+                    x=round(960.0 + random.uniform(-110.0, 110.0), 1),
+                    y=round(600.0 + random.uniform(-85.0, 85.0), 1),
+                    vx=round(random.uniform(-14.0, 14.0), 2),
+                    vy=round(random.uniform(-14.0, 14.0), 2),
+                )
+            )
+        # 2 lobos merodeando el borde del bosque
+        for i in range(2):
+            entities.append(
+                WildlifeEntity(
+                    id=f"wolf_{i + 1}",
+                    kind="wolf",
+                    x=round(1040.0 + random.uniform(-70.0, 70.0), 1),
+                    y=round(640.0 + random.uniform(-60.0, 60.0), 1),
+                    vx=round(random.uniform(-18.0, 18.0), 2),
+                    vy=round(random.uniform(-18.0, 18.0), 2),
+                )
+            )
+        # 3 peces nadando en el lago del bosque (960, 600)
+        for i in range(3):
+            entities.append(
+                WildlifeEntity(
+                    id=f"fish_{i + 1}",
+                    kind="fish",
+                    x=round(960.0 + random.uniform(-40.0, 40.0), 1),
+                    y=round(600.0 + random.uniform(-32.0, 32.0), 1),
+                    vx=round(random.uniform(-12.0, 12.0), 2),
+                    vy=round(random.uniform(-12.0, 12.0), 2),
+                )
+            )
+        return entities
 
     # ------------------------------------------------------------------
     # Ciclo de vida del bucle
@@ -671,6 +744,16 @@ class WorldSimulation:
 
             # Verificar muerte por salud o vejez avanzada
             if b.alive:
+                # Testamento generacional automático a partir de los 72 días
+                if (
+                    b.age_days >= 72.0
+                    and not b.ai_thinking
+                    and b.id not in self._testament_written
+                    and not any(bk.author == b.name for bk in self.civilization.library_books)
+                ):
+                    self._testament_written.add(b.id)
+                    self._spawn_bg_task(self.trigger_being_write_book(b.id))
+
                 if b.needs.health <= 0.0:
                     cause = b.illness or ("Desnutrición" if b.needs.hunger < 12 else "Fallo de salud")
                     self._handle_death(b, cause)
@@ -726,6 +809,17 @@ class WorldSimulation:
         # Ejecutar plugins sandboxed activos (~cada 3s) con auto-rollback ante fallos
         self.plugin_engine.run_active_plugins(self, sim_hours, now)
 
+        # Ecosistema vivo: fauna, estaciones, leña invernal y reforestación
+        self._update_ecosystem_and_wildlife(dt, sim_hours, living)
+
+        # Facciones, comercio/caridad autónoma y votaciones democráticas
+        self._assign_and_sync_factions(living)
+        self._maybe_trade_and_charity(living, now)
+        vote_cd = 160.0 / max(0.75, min(2.2, self.speed))
+        if len(living) >= 3 and (now - self._last_vote_at) >= vote_cd:
+            self._last_vote_at = now
+            self._spawn_bg_task(self.hold_faction_vote())
+
         # Expansión autónoma de fronteras del mapa cuando hay abundancia de materiales
         expand_cd = 95.0 / max(0.75, min(2.0, self.speed))
         if (
@@ -759,10 +853,17 @@ class WorldSimulation:
         cur_zone = self._zone_by_id(b.zone)
         ztype = cur_zone.type
 
-        # 1. Taberna / Comer (consume comida de la civilización)
+        # 1. Taberna / Comer (hornea trigo -> pan; consume pan personal primero, luego comida común)
         if ztype == "food":
+            if b.inventory.get("trigo", 0) >= 1 and random.random() < 0.25 * sim_hours:
+                b.inventory["trigo"] = max(0, b.inventory.get("trigo", 0) - 1)
+                b.inventory["pan"] = min(15, b.inventory.get("pan", 0) + 1)
             if b.current_action == "eat" or n.hunger < 55:
-                if civ.food > 0.2:
+                if b.inventory.get("pan", 0) >= 1 and n.hunger < 70:
+                    b.inventory["pan"] = max(0, b.inventory.get("pan", 0) - 1)
+                    n.hunger += 24.0
+                    n.mood += 3.0
+                elif civ.food > 0.2:
                     consumed = min(civ.food, 3.0 * sim_hours)
                     civ.food = round(max(0.0, civ.food - consumed), 2)
                     n.hunger += 16.0 * sim_hours
@@ -774,7 +875,7 @@ class WorldSimulation:
             else:
                 n.mood += 0.8 * sim_hours
 
-        # 2. Campos de Cultivo / Cultivar comida
+        # 2. Campos de Cultivo / Cultivar comida y cosechar trigo
         elif ztype == "farm":
             farm_bonus = 1.0
             if self._has_building("granary"):
@@ -784,19 +885,24 @@ class WorldSimulation:
             farm_bonus += 0.25 * self._count_buildings("windmill", "aqueduct", "garden")
             if "Agricultura organizada" in civ.discoveries:
                 farm_bonus += 0.25
-            if civ.season == "Primavera":
-                farm_bonus += 0.15
-            elif civ.season == "Otoño":
+            if b.inventory.get("herramientas", 0) >= 1:
                 farm_bonus += 0.20
-            elif civ.season == "Invierno" and not self._has_building("garden"):
-                farm_bonus *= 0.82
+            if civ.season == "Primavera":
+                farm_bonus *= 1.30
+            elif civ.season == "Otoño":
+                farm_bonus *= 1.15
+            elif civ.season == "Invierno":
+                farm_bonus *= 0.25 if self._has_building("garden") else 0.05
             farm_bonus *= civ.world_rules.food_yield_mult * self._law_mult("food_bonus")
             rate = (7.8 if b.current_action == "farm" else 3.2) * farm_bonus
             civ.food = round(min(500.0, civ.food + rate * sim_hours), 2)
             n.energy -= 0.85 * sim_hours
             n.wealth += 1.6 * sim_hours
-            if b.current_action == "farm" and random.random() < 0.09 * sim_hours:
-                civ.crops_planted = min(60, civ.crops_planted + 1)
+            if b.current_action == "farm" and civ.season != "Invierno":
+                if random.random() < 0.09 * sim_hours:
+                    civ.crops_planted = min(60, civ.crops_planted + 1)
+                if random.random() < 0.16 * sim_hours:
+                    b.inventory["trigo"] = min(15, b.inventory.get("trigo", 0) + 1)
 
         # 3. Cabañas / Descanso y curación
         elif ztype == "rest":
@@ -821,6 +927,12 @@ class WorldSimulation:
             if b.current_action == "craft":
                 n.knowledge += 2.2 * sim_hours
                 civ.science = round(civ.science + 1.4 * sim_hours, 2)
+                if b.inventory.get("madera", 0) >= 1 and random.random() < 0.20 * sim_hours:
+                    b.inventory["madera"] = max(0, b.inventory.get("madera", 0) - 1)
+                    b.inventory["herramientas"] = min(6, b.inventory.get("herramientas", 0) + 1)
+            elif b.current_action == "work" and random.random() < 0.15 * sim_hours:
+                b.inventory["madera"] = min(15, b.inventory.get("madera", 0) + 1)
+                civ.ecosystem.firewood = round(min(120.0, civ.ecosystem.firewood + 1.2), 2)
             if is_working:
                 n.energy -= 1.15 * sim_hours
 
@@ -832,17 +944,32 @@ class WorldSimulation:
             n.social += rate * sim_hours
             n.mood += (3.8 if b.current_action == "celebrate" else 1.6) * mood_mult * sim_hours
 
-        # 6. Bosque y Lago / Explorar, hierbas curativas y madera
+        # 6. Bosque y Lago / Explorar, hierbas curativas, madera y reforestación
         elif ztype == "nature":
             n.mood += (10.5 if b.current_action == "explore" else 4.5) * sim_hours
             n.energy += 1.0 * sim_hours
             if b.current_action == "heal" or b.is_sick:
                 herb_mult = (1.6 if "Medicina herbal" in civ.discoveries else 1.0) * civ.world_rules.heal_rate_mult * self._law_mult("health_bonus")
                 n.health += 5.5 * herb_mult * sim_hours
+                if random.random() < 0.18 * sim_hours:
+                    b.inventory["hierbas"] = min(10, b.inventory.get("hierbas", 0) + 1)
             if b.current_action in ("work", "explore"):
                 civ.materials = round(min(500.0, civ.materials + (5.2 if b.current_action == "work" else 1.8) * sim_hours), 2)
+                if b.current_action == "work" and random.random() < 0.16 * sim_hours:
+                    b.inventory["madera"] = min(15, b.inventory.get("madera", 0) + 1)
+                    firewood_gain = 2.4 if civ.season == "Otoño" else 1.6
+                    civ.ecosystem.firewood = round(min(120.0, civ.ecosystem.firewood + firewood_gain), 2)
+                    if civ.ecosystem.trees > 2 and random.random() < 0.45:
+                        civ.ecosystem.trees -= 1
+                elif b.current_action == "explore" and random.random() < 0.12 * sim_hours:
+                    b.inventory["hierbas"] = min(10, b.inventory.get("hierbas", 0) + 1)
+            # Reforestación activa por Guardianes del Bosque o exploradores
+            if civ.ecosystem.trees < civ.ecosystem.max_trees:
+                reforest_chance = 0.08 if b.faction == "Guardianes del Bosque" else 0.025
+                if random.random() < reforest_chance * sim_hours:
+                    civ.ecosystem.trees = min(civ.ecosystem.max_trees, civ.ecosystem.trees + 1)
 
-        # 7. Biblioteca y Zonas de Conocimiento / Estudiar, Enseñar y Ciencia
+        # 7. Biblioteca y Zonas de Conocimiento / Estudiar, Enseñar, Ciencia y Libros Ancestrales
         elif ztype == "knowledge":
             sci_mult = (
                 (1.45 if self._has_building("school") else 1.0)
@@ -854,6 +981,8 @@ class WorldSimulation:
             n.knowledge += know_rate * sim_hours
             civ.science = round(civ.science + (6.0 if b.current_action in ("study", "teach") else 1.6) * sci_mult * sim_hours, 2)
             n.mood += 4.2 * sim_hours
+            if b.current_action in ("study", "teach") and civ.library_books:
+                self._maybe_read_ancestral_book(b)
 
         # --- Acciones autónomas colaborativas (enseñar, celebrar, gobernar) ---
         if b.current_action == "teach":
@@ -886,6 +1015,7 @@ class WorldSimulation:
                 build_mult = (
                     (1.35 if "Arquitectura en piedra" in civ.discoveries else 1.0)
                     + 0.2 * self._count_buildings("clocktower", "workshop")
+                    + (0.20 if b.inventory.get("herramientas", 0) >= 1 else 0.0)
                 ) * civ.world_rules.build_speed_mult * self._law_mult("build_bonus")
                 mat_cost = min(civ.materials, 3.0 * sim_hours)
                 civ.materials = round(max(0.0, civ.materials - mat_cost), 2)
@@ -911,6 +1041,10 @@ class WorldSimulation:
                 self._infect_being(b, random.choice(["Resfrío", "Fiebre"]))
 
         if b.is_sick:
+            # Usar hierbas del inventario propio para acelerar la recuperación
+            if b.inventory.get("hierbas", 0) >= 1 and n.health < 85.0:
+                b.inventory["hierbas"] -= 1
+                n.health = min(100.0, n.health + 12.0)
             sick_drain = 3.2
             if self._has_building("infirmary"):
                 sick_drain *= 0.6
@@ -1751,7 +1885,7 @@ class WorldSimulation:
             self._spawn_bg_task(self.trigger_being_research(chosen.id, None))
             return
 
-        if self.civilization.self_evolution_enabled and (now - self._last_auto_inspect_at) >= (100.0 / speed_scale):
+        if self.civilization.self_evolution_enabled and (now - self._last_auto_inspect_at) >= (75.0 / speed_scale):
             self._last_auto_inspect_at = now
             pending_count = sum(
                 1 for p in self.civilization.code_proposals if p.status == "approved_pending"
@@ -1761,12 +1895,22 @@ class WorldSimulation:
                 self._spawn_bg_task(self.trigger_being_code_inspection(chosen.id, autonomous=True))
                 return
 
+        # Evolución estética autónoma (CSS seguro diseñado por habitantes creativos)
+        if (
+            self.civilization.self_evolution_enabled
+            and living
+            and (now - self._last_auto_style_at) >= (75.0 / speed_scale)
+        ):
+            self._last_auto_style_at = now
+            self._spawn_bg_task(self.evolve_world_style())
+            return
+
         # Creación autónoma de plugins sandboxed por eruditos con alto conocimiento
         active_plugins = sum(1 for p in self.civilization.plugins if p.status == "active")
         if (
             self.civilization.self_evolution_enabled
             and active_plugins < 8
-            and (now - self._last_auto_plugin_at) >= (145.0 / speed_scale)
+            and (now - self._last_auto_plugin_at) >= (115.0 / speed_scale)
         ):
             senior_scholars = [b for b in scholars if b.needs.knowledge >= 30.0]
             if senior_scholars:
@@ -2401,11 +2545,507 @@ class WorldSimulation:
             pass
         return {"ok": True, "plugin": plugin.model_dump()}
 
+    # ------------------------------------------------------------------
+    # Ecosistema Vivo, Fauna y Estaciones Reales
+    # ------------------------------------------------------------------
+    def _update_ecosystem_and_wildlife(self, dt: float, sim_hours: float, living: List[Being]) -> None:
+        eco = self.civilization.ecosystem
+        season = self.civilization.season
+
+        if not eco.wildlife:
+            eco.wildlife = self._init_wildlife()
+
+        # Movimiento suave de la fauna (aves, ciervos, lobos, peces)
+        speed_scale = max(0.5, min(2.5, self.speed))
+        for w in eco.wildlife:
+            if random.random() < 0.04:
+                jitter = 10.0 if w.kind == "bird" else 6.0
+                w.vx = round(w.vx + random.uniform(-jitter, jitter), 2)
+                w.vy = round(w.vy + random.uniform(-jitter, jitter), 2)
+
+            max_spd = {"bird": 48.0, "deer": 20.0, "wolf": 26.0, "fish": 16.0}.get(w.kind, 20.0)
+            spd = math.hypot(w.vx, w.vy)
+            if spd > max_spd and spd > 0:
+                w.vx = round((w.vx / spd) * max_spd, 2)
+                w.vy = round((w.vy / spd) * max_spd, 2)
+
+            w.x = round(w.x + w.vx * dt * speed_scale, 1)
+            w.y = round(w.y + w.vy * dt * speed_scale, 1)
+
+            if w.kind == "bird":
+                if w.x < 30.0 or w.x > self.world_width - 30.0:
+                    w.vx = -w.vx
+                    w.x = round(_clamp(w.x, 30.0, self.world_width - 30.0), 1)
+                if w.y < 30.0 or w.y > self.world_height - 30.0:
+                    w.vy = -w.vy
+                    w.y = round(_clamp(w.y, 30.0, self.world_height - 30.0), 1)
+            elif w.kind == "fish":
+                # Lago del bosque cerca de (960, 600)
+                if abs(w.x - 960.0) > 52.0:
+                    w.vx = -w.vx
+                    w.x = round(_clamp(w.x, 908.0, 1012.0), 1)
+                if abs(w.y - 600.0) > 40.0:
+                    w.vy = -w.vy
+                    w.y = round(_clamp(w.y, 560.0, 640.0), 1)
+            elif w.kind == "deer":
+                if w.x < 810.0 or w.x > min(self.world_width - 40.0, 1130.0):
+                    w.vx = -w.vx
+                    w.x = round(_clamp(w.x, 810.0, min(self.world_width - 40.0, 1130.0)), 1)
+                if w.y < 470.0 or w.y > min(self.world_height - 40.0, 730.0):
+                    w.vy = -w.vy
+                    w.y = round(_clamp(w.y, 470.0, min(self.world_height - 40.0, 730.0)), 1)
+            else:  # wolf
+                if w.x < 880.0 or w.x > min(self.world_width - 35.0, 1165.0):
+                    w.vx = -w.vx
+                    w.x = round(_clamp(w.x, 880.0, min(self.world_width - 35.0, 1165.0)), 1)
+                if w.y < 510.0 or w.y > min(self.world_height - 35.0, 760.0):
+                    w.vy = -w.vy
+                    w.y = round(_clamp(w.y, 510.0, min(self.world_height - 35.0, 760.0)), 1)
+
+        # Estaciones reales: Primavera (rebrote de árboles), Invierno (leña y frío)
+        if season == "Primavera":
+            eco.winter_severity = 0.0
+            if eco.trees < eco.max_trees and random.random() < 0.04 * sim_hours:
+                eco.trees = min(eco.max_trees, eco.trees + 1)
+        elif season == "Invierno":
+            eco.winter_severity = 1.0
+            burn = (0.35 + 0.08 * len(living)) * sim_hours
+            if eco.firewood > 0.0:
+                eco.firewood = round(max(0.0, eco.firewood - burn), 2)
+            else:
+                # Sin leña en invierno: frío severo sobre energía, salud y riesgo de resfrío
+                for b in living:
+                    b.needs.energy = round(_clamp(b.needs.energy - 1.4 * sim_hours), 1)
+                    b.needs.health = round(_clamp(b.needs.health - 1.5 * sim_hours), 1)
+                    if not b.is_sick and random.random() < 0.05 * self.civilization.world_rules.sickness_chance_mult * sim_hours:
+                        self._infect_being(b, "Resfrío")
+        else:
+            eco.winter_severity = 0.0
+
+    # ------------------------------------------------------------------
+    # Biblioteca Viva: Libros de Legado y Lectura Ancestral
+    # ------------------------------------------------------------------
+    def _maybe_read_ancestral_book(self, b: Being) -> None:
+        now = time.monotonic()
+        if (now - self._last_book_read_at.get(b.id, 0.0)) < 35.0:
+            return
+        unread = [
+            bk
+            for bk in self.civilization.library_books
+            if bk.id not in b.books_read and bk.author != b.name
+        ]
+        if not unread:
+            return
+        book = random.choice(unread)
+        self._last_book_read_at[b.id] = now
+        book.reads += 1
+        b.books_read.append(book.id)
+        b.needs.knowledge = round(_clamp(b.needs.knowledge + 8.0), 1)
+        b.needs.mood = round(_clamp(b.needs.mood + 3.0), 1)
+        excerpt = book.content[:95].rstrip()
+        self._add_memory(
+            b,
+            f"Leyó el libro ancestral «{book.title}» de {book.author}: {excerpt}",
+            kind="life",
+        )
+        b.thought = f"Lo que escribió {book.author} en «{book.title}» me ilumina el camino."[:120]
+        self._add_feed(
+            f"📚 {b.name} leyó el libro ancestral «{book.title}» de {book.author} (+8 conocimiento).",
+            kind="info",
+            being_id=b.id,
+        )
+
+    async def trigger_being_write_book(self, being_id: str) -> Dict[str, Any]:
+        being = self.beings.get(being_id)
+        if not being:
+            raise KeyError(f"Habitante '{being_id}' no encontrado.")
+        if not being.alive:
+            return {"ok": False, "message": f"{being.name} ya ha fallecido.", "book": None}
+
+        being.ai_thinking = True
+        try:
+            authored = await self.ai.author_legacy_book(being, self.civilization)
+        finally:
+            being.ai_thinking = False
+
+        book = BookEntry(
+            id=f"book_{uuid.uuid4().hex[:8]}",
+            title=authored["title"],
+            author=being.name,
+            author_role=being.role,
+            faction=being.faction,
+            content=authored["content"],
+            written_at=self.format_time(),
+            reads=0,
+        )
+        self.civilization.library_books.insert(0, book)
+        if len(self.civilization.library_books) > 40:
+            self.civilization.library_books = self.civilization.library_books[:40]
+        self._testament_written.add(being.id)
+
+        being.needs.mood = round(_clamp(being.needs.mood + 8.0), 1)
+        being.thought = f"Dejé mi sabiduría escrita en «{book.title}» para quienes vengan después."[:120]
+        being.speech = f"Escribí «{book.title}» para la biblioteca."
+        being.speech_ttl = 7.0
+        self._add_memory(being, f"Escribió el libro de legado «{book.title}» para la Biblioteca Viva.", kind="life")
+        self._add_feed(
+            f"📖 {being.name} escribió su testamento «{book.title}» para las futuras generaciones.",
+            kind="world",
+            being_id=being.id,
+        )
+        return {"ok": True, "book": book.model_dump()}
+
+    # ------------------------------------------------------------------
+    # Facciones Filosóficas y Votaciones Democráticas Reales
+    # ------------------------------------------------------------------
+    def _choose_faction_for_being(self, b: Being) -> str:
+        role = (b.role or "").lower()
+        pers = (b.circumstances.personality or "").lower()
+        amb = (b.circumstances.ambition or "").lower()
+
+        if role in ("erudito", "mentor") or any(k in pers or k in amb for k in ("curios", "filosóf", "sab", "estrell", "bibliot")):
+            return "Astrónomos"
+        if role in ("agricultor", "curandero", "explorador") or any(k in pers or k in amb for k in ("bosque", "lago", "natur", "soñador", "empát")):
+            return "Guardianes del Bosque"
+        if role in ("constructor", "comerciante", "artesano", "consejero") or any(k in pers or k in amb for k in ("comerc", "fortun", "constru", "ambicios", "pragmát")):
+            return "Arquitectos"
+        if role in ("artista",) or any(k in pers or k in amb for k in ("libertad", "alegr", "inquiet", "irónic", "músic", "aventur")):
+            return "Rebeldes"
+        return random.choice(["Astrónomos", "Guardianes del Bosque", "Arquitectos", "Rebeldes"])
+
+    def _assign_and_sync_factions(self, living: List[Being]) -> None:
+        if not self.civilization.factions:
+            self.civilization.factions = default_factions()
+
+        counts: Dict[str, int] = {f.name: 0 for f in self.civilization.factions}
+        for b in living:
+            if not b.faction or b.faction == "Independiente" or b.faction not in counts:
+                b.faction = self._choose_faction_for_being(b)
+            counts[b.faction] = counts.get(b.faction, 0) + 1
+
+        for f in self.civilization.factions:
+            f.members = counts.get(f.name, 0)
+
+    async def hold_faction_vote(self, topic: Optional[str] = None) -> Dict[str, Any]:
+        living = self._living_beings()
+        if not living:
+            return {"ok": False, "message": "No hay habitantes vivos para votar.", "vote": None}
+
+        self._assign_and_sync_factions(living)
+        proposer = random.choice(living)
+        civ = self.civilization
+
+        proposal_catalog = [
+            {
+                "topic": "Expandir la civilización hacia nuevas tierras fronterizas",
+                "effect": "expand",
+                "favored": {"Arquitectos", "Astrónomos"},
+                "opposed": {"Guardianes del Bosque"},
+            },
+            {
+                "topic": "Gran jornada de reforestación y protección del bosque",
+                "effect": "reforest",
+                "favored": {"Guardianes del Bosque", "Rebeldes"},
+                "opposed": {"Arquitectos"},
+            },
+            {
+                "topic": "Invertir recursos en becas científicas y la Biblioteca Viva",
+                "effect": "school_science",
+                "favored": {"Astrónomos", "Arquitectos"},
+                "opposed": {"Rebeldes"},
+            },
+            {
+                "topic": "Priorizar cosechas de emergencia y reservas de leña para el invierno",
+                "effect": "winter_harvest",
+                "favored": {"Guardianes del Bosque", "Arquitectos"},
+                "opposed": set(),
+            },
+            {
+                "topic": "Declarar una jornada de libertad artística, música y festival abierto",
+                "effect": "festival_art",
+                "favored": {"Rebeldes", "Guardianes del Bosque"},
+                "opposed": {"Arquitectos"},
+            },
+            {
+                "topic": "Abrir comercio libre y talleres cooperativos sin impuestos",
+                "effect": "free_trade",
+                "favored": {"Arquitectos", "Rebeldes"},
+                "opposed": {"Astrónomos"},
+            },
+        ]
+
+        custom_t = (topic or "").strip()
+        if custom_t:
+            tl = custom_t.lower()
+            if any(w in tl for w in ("bosque", "árbol", "arbol", "reforest", "natur")):
+                chosen = dict(proposal_catalog[1], topic=custom_t)
+            elif any(w in tl for w in ("expand", "mapa", "fronter", "tierra")):
+                chosen = dict(proposal_catalog[0], topic=custom_t)
+            elif any(w in tl for w in ("ciencia", "escuela", "bibliot", "estud")):
+                chosen = dict(proposal_catalog[2], topic=custom_t)
+            elif any(w in tl for w in ("invierno", "comida", "cosech", "leña")):
+                chosen = dict(proposal_catalog[3], topic=custom_t)
+            elif any(w in tl for w in ("arte", "músic", "festiv", "libert")):
+                chosen = dict(proposal_catalog[4], topic=custom_t)
+            else:
+                chosen = dict(proposal_catalog[5], topic=custom_t)
+        else:
+            chosen = random.choice(proposal_catalog)
+
+        votes_for = 0
+        votes_against = 0
+        for b in living:
+            score = 0.0
+            if b.id == proposer.id:
+                score += 2.0
+            if b.faction in chosen["favored"]:
+                score += 1.2
+            elif b.faction in chosen["opposed"]:
+                score -= 1.0
+            # Necesidades reales y ánimo influyen en el voto
+            if chosen["effect"] == "winter_harvest" and (civ.food < 45 or civ.ecosystem.firewood < 20):
+                score += 1.4
+            if chosen["effect"] == "festival_art" and b.needs.mood < 65:
+                score += 0.9
+            score += random.uniform(-0.7, 0.7)
+
+            if score >= 0:
+                votes_for += 1
+            else:
+                votes_against += 1
+
+        passed = votes_for > votes_against
+        effect_summary = "Rechazada por mayoría; el debate continuará en futuras asambleas."
+
+        if passed:
+            eff = chosen["effect"]
+            if eff == "expand" and len(self.zones) < 15:
+                exp = await self.expand_map_with_new_zone(being_id=proposer.id)
+                zname = exp["zone"]["name"] if exp.get("zone") else "la frontera"
+                effect_summary = f"Aprobada: se autorizó la expansión hacia «{zname}»."
+            elif eff == "reforest":
+                eco = civ.ecosystem
+                eco.trees = min(eco.max_trees, eco.trees + 6)
+                for b in living:
+                    b.needs.mood = round(_clamp(b.needs.mood + 5.0), 1)
+                effect_summary = f"Aprobada: se plantaron 6 árboles nuevos (bosque: {eco.trees}/{eco.max_trees})."
+            elif eff == "school_science":
+                civ.science = round(civ.science + 15.0, 2)
+                for b in living:
+                    b.needs.knowledge = round(_clamp(b.needs.knowledge + 4.0), 1)
+                effect_summary = "Aprobada: +15 ciencia y estímulo educativo para todos los habitantes."
+            elif eff == "winter_harvest":
+                civ.food = round(min(500.0, civ.food + 22.0), 2)
+                civ.ecosystem.firewood = round(min(120.0, civ.ecosystem.firewood + 14.0), 2)
+                effect_summary = "Aprobada: +22 comida y +14 leña almacenadas para resistir el invierno."
+            elif eff == "festival_art":
+                self.weather = "festival"
+                for b in living:
+                    b.needs.mood = round(_clamp(b.needs.mood + 12.0), 1)
+                    b.needs.social = round(_clamp(b.needs.social + 8.0), 1)
+                effect_summary = "Aprobada: ¡se celebra un festival de libertad artística en todo el pueblo!"
+            else:
+                civ.materials = round(min(500.0, civ.materials + 18.0), 2)
+                for b in living:
+                    b.needs.wealth = round(_clamp(b.needs.wealth + 8.0), 1)
+                effect_summary = "Aprobada: +18 materiales comunes y prosperidad comercial."
+
+        record = VoteRecord(
+            id=f"vote_{uuid.uuid4().hex[:8]}",
+            topic=str(chosen["topic"]),
+            proposed_by=proposer.name,
+            faction=proposer.faction,
+            votes_for=votes_for,
+            votes_against=votes_against,
+            passed=passed,
+            summary=effect_summary,
+            time=self.format_time(),
+        )
+        civ.votes.insert(0, record)
+        if len(civ.votes) > 25:
+            civ.votes = civ.votes[:25]
+
+        verdict_tag = "✅ APROBADA" if passed else "❌ RECHAZADA"
+        self._add_feed(
+            f"🗳️ Votación ({proposer.faction}): «{record.topic}» — A favor: {votes_for} · En contra: {votes_against} [{verdict_tag}]. {effect_summary}",
+            kind="world",
+            being_id=proposer.id,
+        )
+        for b in living:
+            self._add_memory(
+                b,
+                f"Participó en la votación «{record.topic[:65]}» ({'aprobada' if passed else 'rechazada'} {votes_for}-{votes_against}).",
+                kind="event",
+            )
+        return {"ok": True, "vote": record.model_dump()}
+
+    # ------------------------------------------------------------------
+    # Economía Real: Trueque y Caridad Autónoma entre Habitantes
+    # ------------------------------------------------------------------
+    def _maybe_trade_and_charity(self, living: List[Being], now: float) -> None:
+        if len(living) < 2 or (now - self._last_trade_at) < 14.0:
+            return
+
+        for i in range(len(living)):
+            a = living[i]
+            for j in range(i + 1, len(living)):
+                b = living[j]
+                if math.hypot(a.x - b.x, a.y - b.y) > 95.0:
+                    continue
+
+                # 1. Caridad médica: donar hierbas a un vecino enfermo
+                for donor, receiver in ((a, b), (b, a)):
+                    if receiver.is_sick and donor.inventory.get("hierbas", 0) >= 1:
+                        donor.inventory["hierbas"] -= 1
+                        receiver.needs.health = round(_clamp(receiver.needs.health + 12.0), 1)
+                        self._bump_affinity(donor, receiver, 10, f"Donó hierbas medicinales a {receiver.name}.")
+                        self._add_memory(donor, f"Donó hierbas medicinales a {receiver.name} cuando estaba enfermo.", kind="social")
+                        self._add_memory(receiver, f"Recibió hierbas curativas de {donor.name} (+12 salud).", kind="social")
+                        self._add_feed(
+                            f"🌿💚 {donor.name} donó hierbas medicinales a {receiver.name} (+12 salud).",
+                            kind="social",
+                            being_id=donor.id,
+                        )
+                        self._last_trade_at = now
+                        return
+
+                # 2. Compartir o intercambiar comida con un vecino hambriento
+                for donor, receiver in ((a, b), (b, a)):
+                    if receiver.needs.hunger < 38.0 and (
+                        donor.inventory.get("pan", 0) >= 2 or donor.inventory.get("trigo", 0) >= 2
+                    ):
+                        item = "pan" if donor.inventory.get("pan", 0) >= 2 else "trigo"
+                        donor.inventory[item] -= 1
+                        if item == "pan":
+                            receiver.needs.hunger = round(_clamp(receiver.needs.hunger + 22.0), 1)
+                        else:
+                            receiver.inventory["trigo"] = min(15, receiver.inventory.get("trigo", 0) + 1)
+                        if receiver.needs.wealth >= 6.0:
+                            receiver.needs.wealth = round(_clamp(receiver.needs.wealth - 4.0), 1)
+                            donor.needs.wealth = round(_clamp(donor.needs.wealth + 4.0), 1)
+                        self._bump_affinity(donor, receiver, 8, f"Compartió {item} con {receiver.name}.")
+                        self._add_memory(donor, f"Compartió {item} con {receiver.name} cuando tenía hambre.", kind="social")
+                        self._add_memory(receiver, f"Recibió {item} de {donor.name} en un momento difícil.", kind="social")
+                        self._add_feed(
+                            f"🍞🤝 {donor.name} compartió {item} con {receiver.name}.",
+                            kind="social",
+                            being_id=donor.id,
+                        )
+                        self._last_trade_at = now
+                        return
+
+                # 3. Trueque ocasional de madera por pan o herramientas
+                for trader_a, trader_b in ((a, b), (b, a)):
+                    if trader_b.inventory.get("madera", 0) >= 2 and (
+                        trader_a.inventory.get("pan", 0) >= 2 or trader_a.inventory.get("herramientas", 0) >= 2
+                    ):
+                        give_item = "herramientas" if trader_a.inventory.get("herramientas", 0) >= 2 else "pan"
+                        trader_a.inventory[give_item] -= 1
+                        trader_b.inventory[give_item] = min(15, trader_b.inventory.get(give_item, 0) + 1)
+                        trader_b.inventory["madera"] -= 1
+                        trader_a.inventory["madera"] = min(15, trader_a.inventory.get("madera", 0) + 1)
+                        self._bump_affinity(trader_a, trader_b, 4, f"Trueque de {give_item} por madera.")
+                        self._add_feed(
+                            f"⚖️ {trader_a.name} y {trader_b.name} hicieron trueque: {give_item} ↔ madera.",
+                            kind="social",
+                            being_id=trader_a.id,
+                        )
+                        self._last_trade_at = now
+                        return
+
+    def _bump_affinity(self, a: Being, b: Being, delta: int, note: str) -> None:
+        rel_ab = a.relationships.get(b.id) or Relationship(name=b.name, affinity=0, note="")
+        rel_ab.affinity = max(-100, min(100, rel_ab.affinity + delta))
+        rel_ab.note = note
+        a.relationships[b.id] = rel_ab
+
+        rel_ba = b.relationships.get(a.id) or Relationship(name=a.name, affinity=0, note="")
+        rel_ba.affinity = max(-100, min(100, rel_ba.affinity + delta))
+        rel_ba.note = note.replace(b.name, a.name)
+        b.relationships[a.id] = rel_ba
+
+    # ------------------------------------------------------------------
+    # Evolución Estética Viva (CSS generado por habitantes IA)
+    # ------------------------------------------------------------------
+    async def evolve_world_style(self, being_id: Optional[str] = None) -> Dict[str, Any]:
+        living = self._living_beings()
+        being: Optional[Being] = self.beings.get(being_id) if being_id else None
+        if being is None and living:
+            creative = [
+                b for b in living if b.role in ("Artista", "Artesano", "Erudito", "Constructor") or b.faction == "Rebeldes"
+            ]
+            being = random.choice(creative) if creative else random.choice(living)
+        if not being:
+            return {"ok": False, "message": "No hay habitantes vivos para diseñar un estilo."}
+        if not being.alive:
+            return {"ok": False, "message": f"{being.name} ha fallecido."}
+
+        being.ai_thinking = True
+        try:
+            authored = await self.ai.author_aesthetic_css(being, self.civilization)
+        finally:
+            being.ai_thinking = False
+
+        css = authored["css"]
+        theme_name = authored["theme_name"]
+        ok, reason = sanitize_custom_css(css)
+        if not ok:
+            self._add_feed(
+                f"🛡️❌ Estilo «{theme_name}» de {being.name} bloqueado por seguridad CSS: {reason}",
+                kind="event",
+                being_id=being.id,
+            )
+            return {"ok": False, "message": reason, "theme_name": theme_name}
+
+        self.civilization.custom_css = css
+        self.civilization.theme_name = theme_name
+        self.civilization.theme_author = being.name
+
+        try:
+            theme_dir = PROJECT_ROOT / "world_plugins"
+            theme_dir.mkdir(parents=True, exist_ok=True)
+            header = f"/* Tema: {theme_name} | Autor: {being.name} | {self.format_time()} */\n"
+            (theme_dir / "world_theme.css").write_text(header + css + "\n", encoding="utf-8")
+        except Exception as exc:
+            error_journal.record(source="simulation", message=f"No se pudo guardar world_theme.css: {exc}", exc=exc, level="warning")
+
+        being.needs.mood = round(_clamp(being.needs.mood + 6.0), 1)
+        being.thought = f"Rediseñé la atmósfera del universo con el estilo «{theme_name}»."[:120]
+        being.speech = f"¡Nuevo estilo del universo: «{theme_name}»!"
+        being.speech_ttl = 6.5
+        self._add_memory(being, f"Rediseñó la estética del universo: «{theme_name}».", kind="life")
+        self._add_feed(
+            f"🎨 {being.name} rediseñó la estética del universo: «{theme_name}».",
+            kind="world",
+            being_id=being.id,
+        )
+        return {
+            "ok": True,
+            "theme_name": theme_name,
+            "theme_author": being.name,
+            "custom_css": css,
+            "rationale": authored.get("rationale", ""),
+        }
+
+    def reset_world_style(self) -> Dict[str, Any]:
+        self.civilization.custom_css = ""
+        self.civilization.theme_name = "Estilo Original"
+        self.civilization.theme_author = ""
+        self._add_feed("🎨 Estética del universo restaurada al Estilo Original.", kind="info")
+        return {
+            "ok": True,
+            "theme_name": self.civilization.theme_name,
+            "theme_author": "",
+            "custom_css": "",
+        }
+
     def reset_world(self) -> WorldSnapshot:
         self._generation += 1
         for task in list(self._bg_tasks):
             task.cancel()
         self._bg_tasks.clear()
+        self._testament_written.clear()
+        self._last_book_read_at.clear()
         self._init_starter_world()
         return self.get_snapshot()
 
@@ -2474,6 +3114,12 @@ class WorldSimulation:
                 self._deduplicate_existing_proposals()
             else:
                 self.civilization = self._initial_civilization()
+
+            # Garantizar defaults seguros al cargar estados previos sin facciones o fauna
+            if not self.civilization.factions:
+                self.civilization.factions = default_factions()
+            if not self.civilization.ecosystem.wildlife:
+                self.civilization.ecosystem.wildlife = self._init_wildlife()
 
             self.plugin_engine.reload_from_list(self.civilization.plugins)
 

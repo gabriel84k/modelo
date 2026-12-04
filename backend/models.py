@@ -198,6 +198,11 @@ class Being(BaseModel):
     cause_of_death: str = ""
     role: str = "Habitante"
     personal_goal: str = ""
+    faction: str = "Independiente"
+    inventory: Dict[str, int] = Field(
+        default_factory=lambda: {"trigo": 0, "pan": 1, "madera": 1, "hierbas": 0, "herramientas": 0}
+    )
+    books_read: List[str] = Field(default_factory=list)
     current_action: str = "wander"
     action_label: str = "Observando el mundo"
     thought: str = ""
@@ -298,6 +303,87 @@ class CivLaw(BaseModel):
     enacted_at: str = ""
 
 
+class BookEntry(BaseModel):
+    id: str
+    title: str
+    author: str
+    author_role: str = ""
+    faction: str = ""
+    content: str
+    written_at: str
+    reads: int = 0
+
+
+class FactionInfo(BaseModel):
+    name: str
+    motto: str
+    color: str
+    philosophy: str
+    members: int = 0
+
+
+class VoteRecord(BaseModel):
+    id: str
+    topic: str
+    proposed_by: str
+    faction: str = ""
+    votes_for: int = 0
+    votes_against: int = 0
+    passed: bool = False
+    summary: str = ""
+    time: str
+
+
+class WildlifeEntity(BaseModel):
+    id: str
+    kind: str  # "bird" | "deer" | "wolf" | "fish"
+    x: float
+    y: float
+    vx: float = 0.0
+    vy: float = 0.0
+
+
+class EcosystemState(BaseModel):
+    trees: int = 24
+    max_trees: int = 36
+    firewood: float = 25.0
+    winter_severity: float = 0.0
+    wildlife: List[WildlifeEntity] = Field(default_factory=list)
+
+
+def default_factions() -> List[FactionInfo]:
+    return [
+        FactionInfo(
+            name="Astrónomos",
+            motto="Mirar más allá del cielo",
+            color="#38bdf8",
+            philosophy="Priorizan la ciencia, la biblioteca, las estrellas y la expansión del saber.",
+            members=0,
+        ),
+        FactionInfo(
+            name="Guardianes del Bosque",
+            motto="La tierra vive si la cuidamos",
+            color="#4ade80",
+            philosophy="Defienden los árboles, la fauna, las hierbas curativas y el equilibrio natural.",
+            members=0,
+        ),
+        FactionInfo(
+            name="Arquitectos",
+            motto="Piedra sobre piedra, era tras era",
+            color="#f59e0b",
+            philosophy="Impulsan grandes obras, talleres, comercio sólido y la expansión territorial.",
+            members=0,
+        ),
+        FactionInfo(
+            name="Rebeldes",
+            motto="Libertad, arte y caminos propios",
+            color="#f43f5e",
+            philosophy="Cuestionan la rutina, defienden el espíritu libre, la música y los festivales.",
+            members=0,
+        ),
+    ]
+
+
 class CivilizationState(BaseModel):
     name: str = "Alba"
     era: str = "Asentamiento"  # Asentamiento -> Aldea -> Pueblo -> Ciudad -> Metrópoli -> República del Saber -> Civilización Estelar -> Era Trascendente
@@ -320,6 +406,13 @@ class CivilizationState(BaseModel):
     laws: List[CivLaw] = Field(default_factory=list)
     council_count: int = 0
     autonomy_level: int = 1
+    library_books: List[BookEntry] = Field(default_factory=list)
+    factions: List[FactionInfo] = Field(default_factory=default_factions)
+    votes: List[VoteRecord] = Field(default_factory=list)
+    ecosystem: EcosystemState = Field(default_factory=EcosystemState)
+    custom_css: str = ""
+    theme_name: str = "Estilo Original"
+    theme_author: str = ""
 
 
 class FeedItem(BaseModel):
@@ -402,6 +495,14 @@ class ExpandWorldRequest(BaseModel):
 
 class TogglePluginRequest(BaseModel):
     enabled: bool
+
+
+class VoteRequest(BaseModel):
+    topic: Optional[str] = None
+
+
+class EvolveStyleRequest(BaseModel):
+    being_id: Optional[str] = None
 
 
 FRONTIER_ZONE_POOL: List[Dict[str, str]] = [

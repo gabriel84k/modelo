@@ -76,6 +76,16 @@ export class WorldRenderer {
       ],
     }));
 
+    this.snowflakes = Array.from({ length: 110 }, () => ({
+      x: Math.random() * 1200,
+      y: Math.random() * 800,
+      r: 1.4 + Math.random() * 2.4,
+      speed: 24 + Math.random() * 34,
+      phase: Math.random() * Math.PI * 2,
+    }));
+
+    this.wildlifeVisuals = new Map();
+
     // Deterministic decorative trees & wildflowers around the village perimeter
     this.meadowFlowers = this._generateMeadowFlowers();
     this.perimeterTrees = this._generatePerimeterTrees();
@@ -291,6 +301,14 @@ export class WorldRenderer {
     return "sunny";
   }
 
+  _normalizeSeason(season) {
+    const s = String(season || "Primavera").toLowerCase();
+    if (s.includes("inviern") || s.includes("winter")) return "winter";
+    if (s.includes("oto") || s.includes("autumn") || s.includes("fall")) return "autumn";
+    if (s.includes("veran") || s.includes("summer")) return "summer";
+    return "spring";
+  }
+
   render(dt) {
     const safeDt = Math.min(dt, 0.05);
     this.time += safeDt;
@@ -318,26 +336,32 @@ export class WorldRenderer {
     const hour = this.snapshot?.hour ?? 10;
     const nightFactor = this._computeNightFactor(hour);
     const weatherKey = this._normalizeWeather(this.snapshot?.weather);
+    const seasonKey = this._normalizeSeason(this.snapshot?.civilization?.season);
     const zones = this._getZones();
 
-    // 1. Terrain & Grass
-    this._drawTerrain(ctx);
+    // 1. Terrain & Grass (seasonal)
+    this._drawTerrain(ctx, seasonKey);
 
     // 2. Cobblestone paths connecting plaza to all zones
     this._drawPaths(ctx, zones);
 
     // 3. Zones & stylized buildings/landmarks
     for (const z of zones) {
-      this._drawZone(ctx, z, nightFactor);
+      this._drawZone(ctx, z, nightFactor, seasonKey);
     }
 
     // 3b. Civilization constructed buildings & scaffolding
     this._drawCivilizationBuildings(ctx, nightFactor);
 
-    // 4. Perimeter trees
+    // 4. Perimeter trees (seasonal canopy)
+    const treeDark = seasonKey === "autumn" ? "#9a3412" : seasonKey === "winter" ? "#475569" : "#2d6a4f";
+    const treeLight = seasonKey === "autumn" ? "#d97706" : seasonKey === "winter" ? "#e2e8f0" : "#40916c";
     for (const t of this.perimeterTrees) {
-      this._drawTree(ctx, t.x, t.y, t.s, "#2d6a4f", "#40916c");
+      this._drawTree(ctx, t.x, t.y, t.s, treeDark, treeLight);
     }
+
+    // 4b. Ground & water wildlife (fish, deer, wolf)
+    this._drawWildlife(ctx, safeDt, "ground");
 
     // 5. Update & draw beings (sorted by Y for depth)
     this._updateBeings(safeDt);
@@ -351,6 +375,9 @@ export class WorldRenderer {
       this._drawBeing(ctx, being);
     }
 
+    // 5b. Flying wildlife (birds above trees and beings)
+    this._drawWildlife(ctx, safeDt, "air");
+
     // 6. Zone labels (subtle floating pills)
     for (const z of zones) {
       this._drawZoneLabel(ctx, z);
@@ -359,8 +386,8 @@ export class WorldRenderer {
     // 7. Day/Night Ambient Lighting & Glowing Lanterns
     this._drawAmbientLighting(ctx, hour, nightFactor, zones);
 
-    // 8. Weather Effects
-    this._drawWeather(ctx, safeDt, weatherKey);
+    // 8. Weather & Seasonal Effects (snowflakes in winter)
+    this._drawWeather(ctx, safeDt, weatherKey, seasonKey);
 
     // 9. Speech bubbles & thought pills on top of lighting so they stay crisp & readable
     for (const being of beings) {
@@ -380,22 +407,37 @@ export class WorldRenderer {
     return 0;
   }
 
-  _drawTerrain(ctx) {
-    // Rich warm-green meadow gradient
+  _drawTerrain(ctx, seasonKey = "spring") {
+    // Seasonal meadow gradient
     const grad = ctx.createLinearGradient(0, 0, this.worldWidth, this.worldHeight);
-    grad.addColorStop(0, "#5c9e56");
-    grad.addColorStop(0.5, "#6ab05e");
-    grad.addColorStop(1, "#4e8d52");
+    if (seasonKey === "winter") {
+      grad.addColorStop(0, "#cbd5e1");
+      grad.addColorStop(0.5, "#e2e8f0");
+      grad.addColorStop(1, "#b6cde0");
+    } else if (seasonKey === "autumn") {
+      grad.addColorStop(0, "#9c8545");
+      grad.addColorStop(0.5, "#b3954c");
+      grad.addColorStop(1, "#826b37");
+    } else if (seasonKey === "spring") {
+      grad.addColorStop(0, "#59a853");
+      grad.addColorStop(0.5, "#72c260");
+      grad.addColorStop(1, "#4e9650");
+    } else {
+      grad.addColorStop(0, "#5c9e56");
+      grad.addColorStop(0.5, "#6ab05e");
+      grad.addColorStop(1, "#4e8d52");
+    }
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, this.worldWidth, this.worldHeight);
 
     // Soft rolling meadow patches
+    const patchAlpha = seasonKey === "winter" ? 0.16 : 0.26;
     const patches = [
-      { x: 240, y: 220, rx: 190, ry: 135, c: "rgba(134, 197, 108, 0.28)" },
-      { x: 960, y: 230, rx: 185, ry: 135, c: "rgba(181, 212, 122, 0.22)" },
-      { x: 960, y: 600, rx: 220, ry: 165, c: "rgba(45, 118, 78, 0.32)" },
-      { x: 250, y: 600, rx: 185, ry: 130, c: "rgba(155, 198, 108, 0.25)" },
-      { x: 600, y: 400, rx: 185, ry: 145, c: "rgba(173, 212, 130, 0.25)" },
+      { x: 240, y: 220, rx: 190, ry: 135, c: seasonKey === "winter" ? `rgba(255,255,255,${patchAlpha})` : `rgba(134, 197, 108, ${patchAlpha})` },
+      { x: 960, y: 230, rx: 185, ry: 135, c: seasonKey === "autumn" ? "rgba(217, 119, 6, 0.2)" : `rgba(181, 212, 122, ${patchAlpha})` },
+      { x: 960, y: 600, rx: 220, ry: 165, c: seasonKey === "winter" ? "rgba(148, 163, 184, 0.22)" : "rgba(45, 118, 78, 0.3)" },
+      { x: 250, y: 600, rx: 185, ry: 130, c: seasonKey === "autumn" ? "rgba(245, 158, 11, 0.22)" : `rgba(155, 198, 108, ${patchAlpha})` },
+      { x: 600, y: 400, rx: 185, ry: 145, c: seasonKey === "winter" ? "rgba(241, 245, 249, 0.32)" : `rgba(173, 212, 130, ${patchAlpha})` },
     ];
     for (const p of patches) {
       ctx.fillStyle = p.c;
@@ -404,15 +446,17 @@ export class WorldRenderer {
       ctx.fill();
     }
 
-    // Wildflowers
-    for (const f of this.meadowFlowers) {
-      ctx.fillStyle = f.color;
-      ctx.globalAlpha = 0.72;
-      ctx.beginPath();
-      ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
-      ctx.fill();
+    // Wildflowers (extra vibrant in spring, fallen leaves in autumn, hidden in winter)
+    if (seasonKey !== "winter") {
+      for (const f of this.meadowFlowers) {
+        ctx.fillStyle = seasonKey === "autumn" ? "#d97706" : f.color;
+        ctx.globalAlpha = seasonKey === "spring" ? 0.88 : 0.62;
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, seasonKey === "spring" ? f.r * 1.25 : f.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
     }
-    ctx.globalAlpha = 1;
   }
 
   _drawPaths(ctx, zones) {
@@ -479,7 +523,7 @@ export class WorldRenderer {
     ctx.restore();
   }
 
-  _drawZone(ctx, z, nightFactor) {
+  _drawZone(ctx, z, nightFactor, seasonKey = "spring") {
     const left = z.x - z.w / 2;
     const top = z.y - z.h / 2;
 
@@ -498,7 +542,7 @@ export class WorldRenderer {
         this._drawTavern(ctx, z, left, top, nightFactor);
         break;
       case "forest":
-        this._drawForest(ctx, z, left, top);
+        this._drawForest(ctx, z, left, top, seasonKey);
         break;
       case "library":
         this._drawLibrary(ctx, z, left, top, nightFactor);
@@ -808,21 +852,21 @@ export class WorldRenderer {
     }
   }
 
-  _drawForest(ctx, z, left, top) {
+  _drawForest(ctx, z, left, top, seasonKey = "spring") {
     // Deep forest floor
-    ctx.fillStyle = "rgba(38, 107, 68, 0.45)";
+    ctx.fillStyle = seasonKey === "winter" ? "rgba(148, 163, 184, 0.35)" : "rgba(38, 107, 68, 0.45)";
     roundRectPath(ctx, left, top, z.w, z.h, 36);
     ctx.fill();
 
     // Sparkling lake/pond
     const lx = z.x + 18;
     const ly = z.y + 12;
-    ctx.fillStyle = "#0ea5e9";
+    ctx.fillStyle = seasonKey === "winter" ? "#7dd3fc" : "#0ea5e9";
     ctx.beginPath();
     ctx.ellipse(lx, ly, 72, 46, -0.15, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = "#38bdf8";
+    ctx.fillStyle = seasonKey === "winter" ? "#bae6fd" : "#38bdf8";
     ctx.beginPath();
     ctx.ellipse(lx - 6, ly - 4, 58, 34, -0.15, 0, Math.PI * 2);
     ctx.fill();
@@ -836,16 +880,18 @@ export class WorldRenderer {
     ctx.stroke();
 
     // Lily pads
-    ctx.fillStyle = "#22c55e";
-    ctx.beginPath();
-    ctx.arc(lx + 34, ly + 10, 6, 0.3, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(lx - 32, ly + 16, 5, 0.6, Math.PI * 2);
-    ctx.fill();
+    if (seasonKey !== "winter") {
+      ctx.fillStyle = "#22c55e";
+      ctx.beginPath();
+      ctx.arc(lx + 34, ly + 10, 6, 0.3, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(lx - 32, ly + 16, 5, 0.6, Math.PI * 2);
+      ctx.fill();
+    }
 
-    // Forest trees around the lake
-    const trees = [
+    // Dynamic forest trees scaled by ecosystem.trees / ecosystem.max_trees
+    const treeSlots = [
       [left + 28, top + 28, 1.05],
       [left + 72, top + 20, 0.9],
       [left + 24, top + 86, 1.0],
@@ -853,9 +899,157 @@ export class WorldRenderer {
       [left + 102, top + 156, 0.85],
       [left + 216, top + 34, 1.0],
       [left + 224, top + 146, 0.95],
+      [left + 132, top + 18, 0.85],
+      [left + 186, top + 162, 0.9],
+      [left + 64, top + 114, 0.85],
     ];
-    for (const [tx, ty, s] of trees) {
-      this._drawTree(ctx, tx, ty, s, "#1b4332", "#2d6a4f");
+    const eco = this.snapshot?.civilization?.ecosystem;
+    const ratio = eco && eco.max_trees > 0 ? clamp(eco.trees / eco.max_trees, 0, 1) : 0.7;
+    const visibleCount = Math.round(treeSlots.length * ratio);
+    const dark = seasonKey === "autumn" ? "#9a3412" : seasonKey === "winter" ? "#334155" : "#1b4332";
+    const light = seasonKey === "autumn" ? "#ea580c" : seasonKey === "winter" ? "#cbd5e1" : "#2d6a4f";
+
+    for (let i = 0; i < visibleCount; i++) {
+      const [tx, ty, s] = treeSlots[i];
+      this._drawTree(ctx, tx, ty, s, dark, light);
+    }
+  }
+
+  _drawWildlife(ctx, dt, layer) {
+    const wildlife = this.snapshot?.civilization?.ecosystem?.wildlife || [];
+    if (!wildlife.length) return;
+
+    const lerpRate = clamp(dt * 7.5, 0.05, 0.45);
+
+    for (const w of wildlife) {
+      const isAir = w.kind === "bird";
+      if (layer === "air" && !isAir) continue;
+      if (layer === "ground" && isAir) continue;
+
+      let vis = this.wildlifeVisuals.get(w.id);
+      if (!vis) {
+        vis = { x: w.x ?? 960, y: w.y ?? 600 };
+        this.wildlifeVisuals.set(w.id, vis);
+      } else if (Math.hypot((w.x ?? vis.x) - vis.x, (w.y ?? vis.y) - vis.y) > 200) {
+        vis.x = w.x ?? vis.x;
+        vis.y = w.y ?? vis.y;
+      } else {
+        vis.x = lerp(vis.x, w.x ?? vis.x, lerpRate);
+        vis.y = lerp(vis.y, w.y ?? vis.y, lerpRate);
+      }
+
+      const dir = (w.vx ?? 1) >= 0 ? 1 : -1;
+      ctx.save();
+      ctx.translate(vis.x, vis.y);
+
+      if (w.kind === "bird") {
+        // Soft shadow below
+        ctx.fillStyle = "rgba(15, 23, 42, 0.16)";
+        ctx.beginPath();
+        ctx.ellipse(2, 18, 6, 2.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Flapping V-shaped bird
+        const flap = Math.sin(this.time * 13 + vis.x * 0.1) * 4;
+        ctx.strokeStyle = "#f8fafc";
+        ctx.lineWidth = 2;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(-7, flap);
+        ctx.quadraticCurveTo(-3, -3, 0, 0);
+        ctx.quadraticCurveTo(3, -3, 7, flap);
+        ctx.stroke();
+      } else if (w.kind === "fish") {
+        // Shimmering little fish in lake
+        const wiggle = Math.sin(this.time * 10 + vis.x) * 1.5;
+        ctx.scale(dir, 1);
+        ctx.fillStyle = "#fb923c";
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 5.5, 2.6, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(-5, 0);
+        ctx.lineTo(-9, -3 + wiggle);
+        ctx.lineTo(-9, 3 + wiggle);
+        ctx.closePath();
+        ctx.fill();
+      } else if (w.kind === "deer") {
+        // Cute brown 2D deer
+        const step = Math.abs(Math.sin(this.time * 7 + vis.x * 0.1)) * 1.5;
+        ctx.fillStyle = "rgba(15, 23, 42, 0.24)";
+        ctx.beginPath();
+        ctx.ellipse(0, 4, 9, 3.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.scale(dir, 1);
+        // Legs
+        ctx.strokeStyle = "#78350f";
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(-5, -2); ctx.lineTo(-5, 4 - step);
+        ctx.moveTo(5, -2); ctx.lineTo(5, 4 - (1.5 - step));
+        ctx.stroke();
+
+        // Body
+        ctx.fillStyle = "#b45309";
+        roundRectPath(ctx, -8, -8 - step * 0.4, 15, 8, 4);
+        ctx.fill();
+        // White tail spot
+        ctx.fillStyle = "#fef3c7";
+        ctx.beginPath();
+        ctx.arc(-8, -6 - step * 0.4, 2, 0, Math.PI * 2);
+        ctx.fill();
+        // Head & little antlers
+        ctx.fillStyle = "#b45309";
+        ctx.beginPath();
+        ctx.arc(8, -11 - step * 0.4, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#fde68a";
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(8, -14 - step * 0.4);
+        ctx.lineTo(10, -18 - step * 0.4);
+        ctx.moveTo(7, -14 - step * 0.4);
+        ctx.lineTo(5, -18 - step * 0.4);
+        ctx.stroke();
+      } else if (w.kind === "wolf") {
+        // Sleek gray wolf
+        const step = Math.abs(Math.sin(this.time * 9 + vis.x * 0.1)) * 1.6;
+        ctx.fillStyle = "rgba(15, 23, 42, 0.26)";
+        ctx.beginPath();
+        ctx.ellipse(0, 4, 9, 3.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.scale(dir, 1);
+        ctx.strokeStyle = "#334155";
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(-5, -2); ctx.lineTo(-5, 4 - step);
+        ctx.moveTo(5, -2); ctx.lineTo(5, 4 - (1.6 - step));
+        ctx.stroke();
+
+        // Body & tail
+        ctx.fillStyle = "#64748b";
+        roundRectPath(ctx, -8, -8 - step * 0.3, 15, 7.5, 3.5);
+        ctx.fill();
+        ctx.strokeStyle = "#475569";
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(-8, -6);
+        ctx.lineTo(-13, -3);
+        ctx.stroke();
+        // Head & pointed ears
+        ctx.fillStyle = "#475569";
+        ctx.beginPath();
+        ctx.arc(8, -9 - step * 0.3, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#fbbf24";
+        ctx.beginPath();
+        ctx.arc(9.5, -9.5 - step * 0.3, 1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
     }
   }
 
@@ -1712,8 +1906,26 @@ export class WorldRenderer {
     ctx.restore();
   }
 
-  _drawWeather(ctx, dt, weatherKey) {
+  _drawWeather(ctx, dt, weatherKey, seasonKey = "spring") {
     ctx.save();
+
+    // Gentle falling snowflakes in winter
+    if (seasonKey === "winter") {
+      ctx.fillStyle = "rgba(255, 255, 255, 0.8)";
+      for (const s of this.snowflakes) {
+        s.y += s.speed * dt;
+        s.x += Math.sin(this.time * 1.4 + s.phase) * 14 * dt;
+        if (s.y > this.worldHeight + 8) {
+          s.y = -8;
+          s.x = Math.random() * this.worldWidth;
+        }
+        if (s.x < -8) s.x = this.worldWidth + 8;
+        if (s.x > this.worldWidth + 8) s.x = -8;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
 
     if (weatherKey === "rain" || weatherKey === "storm") {
       // Cool overcast tint

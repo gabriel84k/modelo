@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Vida IA 2D — Terrario de Conciencias</title>
   <link rel="stylesheet" href="/static/styles.css" />
+  <style id="living-world-theme"></style>
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -105,6 +106,8 @@
           <span class="civ-stat" title="Materiales de construcción">🪵 <strong id="civ-materials">0</strong></span>
           <span class="civ-stat" title="Ciencia y saber">📚 <strong id="civ-science">0</strong></span>
           <span class="civ-stat" title="Cultivos plantados">🌱 <strong id="civ-crops">0</strong></span>
+          <span class="civ-stat" title="Árboles del bosque">🌲 <strong id="civ-trees">0/0</strong></span>
+          <span class="civ-stat" title="Leña almacenada para el invierno">🔥 <strong id="civ-firewood">0</strong></span>
           <span class="civ-stat" title="Habitantes vivos">👥 <strong id="civ-alive">0</strong></span>
           <span class="civ-stat civ-stat-muted" title="Habitantes fallecidos">🪦 <strong id="civ-deceased">0</strong></span>
         </div>
@@ -196,6 +199,7 @@
                 <h2 id="inspector-name">Nombre</h2>
                 <span id="inspector-stage" class="stage-pill">Joven</span>
                 <span id="inspector-role" class="role-pill">Habitante</span>
+                <span id="inspector-faction" class="faction-pill">Independiente</span>
               </div>
               <div class="inspector-meta">
                 <span id="inspector-age">0 días</span>
@@ -232,8 +236,11 @@
             <button type="button" id="btn-being-inspect-code" class="btn btn-secondary btn-xs" title="El habitante inspecciona el código fuente del mundo y propone mejoras al Guardián IA">
               🧬 Leer Código
             </button>
-            <button type="button" id="btn-being-create-plugin" class="btn btn-secondary btn-xs being-action-wide" title="El habitante escribe un plugin Python en sandbox para enriquecer el mundo">
-              ⚡ Crear Plugin del Mundo
+            <button type="button" id="btn-being-create-plugin" class="btn btn-secondary btn-xs" title="El habitante escribe un plugin Python en sandbox para enriquecer el mundo">
+              ⚡ Crear Plugin
+            </button>
+            <button type="button" id="btn-being-write-book" class="btn btn-secondary btn-xs" title="El habitante escribe un libro para la Biblioteca Viva">
+              📖 Escribir Libro
             </button>
           </div>
 
@@ -291,6 +298,10 @@
                 <div class="need-track"><div class="need-fill" id="need-bar-knowledge"></div></div>
               </div>
             </div>
+            <div class="inventory-section">
+              <div class="inventory-title">🧺 Inventario</div>
+              <div id="inspector-inventory" class="inventory-chips"></div>
+            </div>
           </details>
 
           <!-- Interactividad (Collapsible: Hablar / Recuerdos / Relaciones) -->
@@ -314,6 +325,7 @@
                     <span id="chat-typing-name">El muñequito está pensando...</span>
                   </div>
                   <form id="chat-form" class="chat-form">
+                    <button type="button" id="btn-voice-mic" class="btn-voice" title="Hablar por micrófono (Web Speech API)">🎤</button>
                     <input
                       id="chat-input"
                       type="text"
@@ -321,6 +333,7 @@
                       autocomplete="off"
                       maxlength="400"
                     />
+                    <button type="button" id="btn-voice-tts" class="btn-voice" title="Activar o silenciar voz del muñequito" aria-pressed="false">🔇</button>
                     <button type="submit" id="chat-send-btn" class="btn btn-primary btn-sm">Enviar</button>
                   </form>
                 </div>
@@ -525,6 +538,8 @@
         <div class="civ-tabs" role="tablist">
           <button type="button" class="civ-tab-btn active" data-civ-tab="buildings">🏗️ Edificios</button>
           <button type="button" class="civ-tab-btn" data-civ-tab="council">⚖️ Consejo</button>
+          <button type="button" class="civ-tab-btn" data-civ-tab="factions">⚔️ Facciones y Votos</button>
+          <button type="button" class="civ-tab-btn" data-civ-tab="library">📚 Biblioteca Viva</button>
           <button type="button" class="civ-tab-btn" data-civ-tab="discoveries">📜 Saberes</button>
           <button type="button" class="civ-tab-btn" data-civ-tab="inventions">💡 Inventos</button>
           <button type="button" class="civ-tab-btn" data-civ-tab="universe">🧬 Código del Mundo</button>
@@ -556,6 +571,30 @@
           </div>
           <div id="civ-completed-goals-list" class="civ-list universe-sublist"></div>
         </div>
+        <div id="civ-panel-factions" class="civ-panel">
+          <div class="council-header-bar">
+            <div>
+              <strong>⚔️ Facciones y Democracia</strong>
+              <span class="modal-sub" style="display:block">Grupos filosóficos y votaciones populares de la civilización</span>
+            </div>
+            <button type="button" id="btn-trigger-vote" class="btn btn-secondary btn-xs">
+              🗳️ Convocar Votación
+            </button>
+          </div>
+          <div id="civ-factions-grid" class="factions-grid"></div>
+          <div class="universe-section-title" style="margin-top:12px">
+            <span>🗳️ Historial de Votaciones</span>
+            <span id="civ-votes-count" class="journal-count">0</span>
+          </div>
+          <div id="civ-votes-list" class="civ-list universe-sublist"></div>
+        </div>
+        <div id="civ-panel-library" class="civ-panel">
+          <div class="universe-section-title">
+            <span>📚 Biblioteca Viva (Libros Escritos por Habitantes)</span>
+            <span id="civ-books-count" class="journal-count">0</span>
+          </div>
+          <div id="civ-books-list" class="civ-list"></div>
+        </div>
         <div id="civ-panel-discoveries" class="civ-panel">
           <div id="civ-discoveries-list" class="civ-discoveries-grid"></div>
         </div>
@@ -575,6 +614,21 @@
           </div>
 
           <div class="world-rules-bar" id="world-rules-bar"></div>
+
+          <div class="civ-item-card" id="civ-theme-card" style="margin-bottom:12px">
+            <div class="civ-item-top">
+              <span>🎨 Estética Viva: <strong id="civ-theme-name">Estilo Original</strong></span>
+              <div style="display:flex;gap:6px;">
+                <button type="button" id="btn-evolve-style" class="btn btn-secondary btn-xs">🎨 Rediseñar Estética</button>
+                <button type="button" id="btn-reset-style" class="btn btn-ghost btn-xs">↩ Restaurar Estilo</button>
+              </div>
+            </div>
+            <div class="civ-item-sub" id="civ-theme-author">Diseño base del terrario</div>
+            <details class="plugin-code-details" id="civ-css-details">
+              <summary>Ver CSS activo</summary>
+              <pre class="code-preview" id="civ-custom-css-preview">/* Sin estilos personalizados activos */</pre>
+            </details>
+          </div>
 
           <div class="universe-section-title">
             <span>🔌 Plugins del Mundo (Código Auto-Escrito)</span>

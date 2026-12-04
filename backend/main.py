@@ -22,12 +22,14 @@ from .models import (
     CivSettingsRequest,
     CivilizationState,
     CreateBeingRequest,
+    EvolveStyleRequest,
     ExpandWorldRequest,
     ProposalDecisionRequest,
     ResearchRequest,
     SimControlRequest,
     TalkRequest,
     TogglePluginRequest,
+    VoteRequest,
     WorldEventRequest,
     WorldSnapshot,
 )
@@ -160,6 +162,11 @@ async def convene_council_now() -> Dict[str, Any]:
     return await simulation.convene_autonomous_council()
 
 
+@app.post("/api/civilization/vote")
+async def hold_civilization_vote(req: VoteRequest = VoteRequest()) -> Dict[str, Any]:
+    return await simulation.hold_faction_vote(topic=req.topic)
+
+
 @app.get("/api/civilization/export-wisdom")
 async def export_civilization_wisdom(format: str = "md"):
     """Exporta toda la sabiduría recolectada (descubrimientos, inventos, leyes, plugins, propuestas y memorias)."""
@@ -184,6 +191,10 @@ async def export_civilization_wisdom(format: str = "md"):
                 "plugins": [p.model_dump() for p in civ.plugins],
                 "buildings": [b.model_dump() for b in civ.buildings],
                 "deceased": list(civ.deceased),
+                "library_books": [bk.model_dump() for bk in civ.library_books],
+                "factions": [f.model_dump() for f in civ.factions],
+                "votes": [v.model_dump() for v in civ.votes],
+                "ecosystem": civ.ecosystem.model_dump(),
             },
             "zones": [z.model_dump() for z in snap.zones],
             "beings_wisdom": [
@@ -237,7 +248,7 @@ async def export_civilization_wisdom(format: str = "md"):
     lines.append("## ⚖️ Leyes y Principios de la Civilización")
     if laws:
         for law in laws:
-            lines.append(f"- **{law.title}** *(propuesta por {law.proposed_by}, {law.created_at})*: {law.description}")
+            lines.append(f"- **{law.title}** *(propuesta por {law.author or 'Consejo'}, {law.enacted_at})*: {law.description}")
     else:
         lines.append("- *(Aún sin leyes promulgadas)*")
 
@@ -261,6 +272,36 @@ async def export_civilization_wisdom(format: str = "md"):
             lines.append(f"- **{pr.title}** (`{pr.status}`) por *{pr.author}* sobre `{pr.target_file}`: {pr.rationale}")
     else:
         lines.append("- *(Aún sin propuestas de código)*")
+
+    lines.append("")
+    lines.append("## 📖 Biblioteca Viva (Libros de Legado)")
+    if civ.library_books:
+        for bk in civ.library_books:
+            lines.append(f"- **«{bk.title}»** por *{bk.author}* ({bk.author_role}, {bk.faction} · {bk.written_at} · lecturas: {bk.reads}): {bk.content}")
+    else:
+        lines.append("- *(Aún sin libros de legado escritos)*")
+
+    lines.append("")
+    lines.append("## 🏛️ Facciones y Filosofías")
+    for fac in civ.factions:
+        lines.append(f"- **{fac.name}** ({fac.members} miembros) — *{fac.motto}*: {fac.philosophy}")
+
+    lines.append("")
+    lines.append("## 🗳️ Votaciones Democráticas")
+    if civ.votes:
+        for vt in civ.votes[:15]:
+            verdict = "APROBADA" if vt.passed else "RECHAZADA"
+            lines.append(f"- [{vt.time}] **{vt.topic}** ({vt.proposed_by}, {vt.faction}) — {vt.votes_for} a favor / {vt.votes_against} en contra ({verdict}). {vt.summary}")
+    else:
+        lines.append("- *(Aún sin votaciones registradas)*")
+
+    lines.append("")
+    lines.append("## 🌲 Ecosistema Vivo")
+    eco = civ.ecosystem
+    lines.append(f"- **Árboles en el bosque:** {eco.trees}/{eco.max_trees}")
+    lines.append(f"- **Reservas de leña:** {eco.firewood:.1f}")
+    lines.append(f"- **Severidad invernal:** {eco.winter_severity:.1f}")
+    lines.append(f"- **Fauna activa:** {len(eco.wildlife)} criaturas")
 
     lines.append("")
     lines.append("## 🧠 Sabiduría y Recuerdos de los Habitantes")
@@ -303,6 +344,14 @@ async def inspect_code_for_being(being_id: str) -> Dict[str, Any]:
         raise HTTPException(status_code=404, detail=f"No se encontró el habitante '{being_id}'.")
 
 
+@app.post("/api/beings/{being_id}/write-book")
+async def write_legacy_book_for_being(being_id: str) -> Dict[str, Any]:
+    try:
+        return await simulation.trigger_being_write_book(being_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"No se encontró el habitante '{being_id}'.")
+
+
 @app.post("/api/proposals/{proposal_id}/decision")
 async def decide_proposal(proposal_id: str, req: ProposalDecisionRequest) -> Dict[str, Any]:
     try:
@@ -314,6 +363,16 @@ async def decide_proposal(proposal_id: str, req: ProposalDecisionRequest) -> Dic
 @app.post("/api/world/expand")
 async def expand_world_map(req: ExpandWorldRequest = ExpandWorldRequest()) -> Dict[str, Any]:
     return await simulation.expand_map_with_new_zone(being_id=req.being_id, custom_name=req.name)
+
+
+@app.post("/api/world/evolve-style")
+async def evolve_world_style(req: EvolveStyleRequest = EvolveStyleRequest()) -> Dict[str, Any]:
+    return await simulation.evolve_world_style(being_id=req.being_id)
+
+
+@app.post("/api/world/reset-style")
+async def reset_world_style() -> Dict[str, Any]:
+    return simulation.reset_world_style()
 
 
 @app.post("/api/beings/{being_id}/create-plugin")

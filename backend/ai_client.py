@@ -2168,3 +2168,249 @@ class AIClient:
                         "description": _clip(parsed.get("description") or f"Distrito fundado por {founder.name if founder else civ.name}.", 120),
                     }
         return None
+
+    # ------------------------------------------------------------------
+    # 11. Biblioteca Viva: Libro de Legado / Testamento Generacional
+    # ------------------------------------------------------------------
+    async def author_legacy_book(
+        self,
+        being: Being,
+        civ: CivilizationState,
+    ) -> Dict[str, str]:
+        """Genera un libro de legado (título y 2-3 frases poéticas/prácticas) para futuras generaciones."""
+        memories_str = "; ".join(m.text for m in being.memories[-6:]) or being.circumstances.starting_story
+
+        if self.provider != "fallback" and self.base_url:
+            system_prompt = (
+                "Eres un habitante sabio de 'Vida IA 2D' que escribe un breve libro de legado para la Biblioteca Viva "
+                "de su civilización, destinado a enseñar a las futuras generaciones. "
+                "Responde SIEMPRE en español y EXCLUSIVAMENTE en JSON válido:\n"
+                '{"title":"título poético o práctico del libro (máx 55 chars)",'
+                '"content":"2 o 3 frases con sus lecciones de vida, sabiduría y recuerdos (máx 280 chars)"}'
+            )
+            user_prompt = (
+                f"Autor: {being.name} | Rol: {being.role} | Facción: {being.faction} | Edad: {being.age_days:.1f} días.\n"
+                f"Origen: {being.circumstances.origin}. Ambición: {being.circumstances.ambition}.\n"
+                f"Civilización: {civ.name} (Era: {civ.era}, Estación: {civ.season}).\n"
+                f"Recuerdos clave: {memories_str}\n"
+                "Escribe su testamento de sabiduría para quienes nazcan después."
+            )
+            raw = await self._chat_completion(
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                temperature=0.82,
+                max_tokens=220,
+            )
+            parsed = _extract_json_object(raw or "")
+            if parsed and parsed.get("title") and parsed.get("content"):
+                return {
+                    "title": _clip(parsed["title"], 60),
+                    "content": _clip(parsed["content"], 300),
+                }
+
+        # Fallback poético y práctico basado en rol, facción, ambición y memorias
+        role_titles = {
+            "Erudito": f"Cartas desde la Biblioteca de {civ.name}",
+            "Agricultor": f"El Secreto de la Tierra Fértil",
+            "Constructor": f"Piedra, Madera y Memoria",
+            "Curandero": f"Tratado de Hierbas y Alivio",
+            "Explorador": f"Mapas Más Allá del Horizonte",
+            "Comerciante": f"El Arte del Intercambio Justo",
+            "Artesano": f"Oficio y Paciencia en el Taller",
+        }
+        title = role_titles.get(being.role, f"Crónicas de {being.name} en {civ.name}")
+        last_mem = being.memories[-1].text if being.memories else being.circumstances.starting_story
+        content = (
+            f"Nací de {being.circumstances.origin.lower()} y caminé {being.age_days:.0f} días bajo el cielo de {civ.name} "
+            f"como {being.role.lower()} ({being.faction}). "
+            f"Aprendí que compartir el pan, cuidar los árboles y mantener viva la curiosidad nos salva en cada invierno. "
+            f"Mi último consejo para el futuro: nunca abandonen el sueño de {being.circumstances.ambition.lower()} ({_clip(last_mem, 70)})."
+        )
+        return {
+            "title": _clip(title, 60),
+            "content": _clip(content, 300),
+        }
+
+    # ------------------------------------------------------------------
+    # 12. Evolución Estética Viva (CSS seguro generado por habitantes IA)
+    # ------------------------------------------------------------------
+    async def author_aesthetic_css(
+        self,
+        being: Being,
+        civ: CivilizationState,
+    ) -> Dict[str, str]:
+        """Diseña un tema visual CSS seguro inspirado en la estación, la era y la facción del autor."""
+        if self.provider != "fallback" and self.base_url:
+            system_prompt = (
+                "Eres un artista y diseñador visual habitante de 'Vida IA 2D' que rediseña la estética de la interfaz "
+                "del universo usando CSS seguro y moderno.\n"
+                "REGLAS ESTRICTAS:\n"
+                "- Usa variables en `:root` (`--accent`, `--accent-soft`, `--bg-app`, `--bg-panel`, `--border`) y "
+                "detalles sutiles en `.top-bar`, `.civ-hud`, `.stage-badge`, `.chat-bubble.being`, `.sidebar` (bordes, gradientes, box-shadow).\n"
+                "- PROHIBIDO usar `@import`, `url(`, `expression(`, `javascript:`, `<script`, `</style`, "
+                "`display: none`, `visibility: hidden`, `opacity: 0`, `pointer-events: none`, `position: fixed`.\n"
+                "- Máximo 1200 caracteres de CSS.\n"
+                "Devuelve EXCLUSIVAMENTE JSON válido en español:\n"
+                '{"theme_name":"Nombre creativo del tema (máx 40 chars)","rationale":"breve inspiración (máx 120 chars)","css":"código CSS válido"}'
+            )
+            user_prompt = (
+                f"Autor: {being.name} ({being.role}, facción: {being.faction}, personalidad: {being.circumstances.personality}).\n"
+                f"Civilización: {civ.name} | Era: {civ.era} | Estación: {civ.season} | Tema actual: {civ.theme_name}.\n"
+                "Crea un estilo visual distinto al actual, armonioso, legible (fondo oscuro elegante) y evocador."
+            )
+            raw = await self._chat_completion(
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                temperature=0.88,
+                max_tokens=450,
+            )
+            parsed = _extract_json_object(raw or "")
+            if parsed and parsed.get("theme_name") and parsed.get("css"):
+                css_candidate = str(parsed["css"]).strip()
+                ok, _ = sanitize_custom_css(css_candidate)
+                if ok:
+                    return {
+                        "theme_name": _clip(parsed["theme_name"], 45),
+                        "rationale": _clip(parsed.get("rationale") or "Inspirado en el alma de nuestra civilización.", 140),
+                        "css": css_candidate,
+                    }
+
+        # Catálogo curado de temas estéticos seguros según facción y estación
+        palettes = [
+            {
+                "theme_name": "Noche Estelar de los Astrónomos",
+                "faction": "Astrónomos",
+                "rationale": "Tonos índigo profundo y destellos celestes inspirados en el observatorio.",
+                "css": (
+                    ":root {\n"
+                    "  --accent: #38bdf8;\n"
+                    "  --accent-soft: rgba(56, 189, 248, 0.16);\n"
+                    "  --bg-app: #070d1a;\n"
+                    "  --bg-panel: #0d172a;\n"
+                    "  --border: rgba(56, 189, 248, 0.28);\n"
+                    "}\n"
+                    ".top-bar { background: linear-gradient(90deg, #091326, #112240); border-bottom-color: rgba(56,189,248,0.35); }\n"
+                    ".civ-hud { box-shadow: 0 0 18px rgba(56, 189, 248, 0.14); }\n"
+                    ".stage-badge { border-color: rgba(56, 189, 248, 0.45); }\n"
+                    ".chat-bubble.being { border-left: 3px solid #38bdf8; }\n"
+                ),
+            },
+            {
+                "theme_name": "Santuario Esmeralda del Bosque",
+                "faction": "Guardianes del Bosque",
+                "rationale": "Verdes orgánicos y brisa serena que celebran los árboles y el lago.",
+                "css": (
+                    ":root {\n"
+                    "  --accent: #4ade80;\n"
+                    "  --accent-soft: rgba(74, 222, 128, 0.16);\n"
+                    "  --bg-app: #07140f;\n"
+                    "  --bg-panel: #0e2119;\n"
+                    "  --border: rgba(74, 222, 128, 0.28);\n"
+                    "}\n"
+                    ".top-bar { background: linear-gradient(90deg, #0a1c14, #133022); }\n"
+                    ".civ-hud { box-shadow: 0 0 18px rgba(74, 222, 128, 0.14); }\n"
+                    ".sidebar { border-left-color: rgba(74, 222, 128, 0.25); }\n"
+                    ".chat-bubble.being { border-left: 3px solid #4ade80; }\n"
+                ),
+            },
+            {
+                "theme_name": "Forja Dorada de los Arquitectos",
+                "faction": "Arquitectos",
+                "rationale": "Ámbar cálido y piedra pulida para honrar las grandes obras de la civilización.",
+                "css": (
+                    ":root {\n"
+                    "  --accent: #f59e0b;\n"
+                    "  --accent-soft: rgba(245, 158, 11, 0.17);\n"
+                    "  --bg-app: #140f0a;\n"
+                    "  --bg-panel: #211911;\n"
+                    "  --border: rgba(245, 158, 11, 0.30);\n"
+                    "}\n"
+                    ".top-bar { background: linear-gradient(90deg, #1b140d, #2d2114); }\n"
+                    ".civ-hud { box-shadow: 0 0 18px rgba(245, 158, 11, 0.15); }\n"
+                    ".stage-badge { border-color: rgba(245, 158, 11, 0.5); }\n"
+                    ".chat-bubble.being { border-left: 3px solid #f59e0b; }\n"
+                ),
+            },
+            {
+                "theme_name": "Aurora Carmesí de los Rebeldes",
+                "faction": "Rebeldes",
+                "rationale": "Contrastes vibrantes de coral y violeta nacidos del arte libre.",
+                "css": (
+                    ":root {\n"
+                    "  --accent: #f43f5e;\n"
+                    "  --accent-soft: rgba(244, 63, 94, 0.17);\n"
+                    "  --bg-app: #140914;\n"
+                    "  --bg-panel: #221024;\n"
+                    "  --border: rgba(244, 63, 94, 0.32);\n"
+                    "}\n"
+                    ".top-bar { background: linear-gradient(90deg, #1b0c1d, #31122a); }\n"
+                    ".civ-hud { box-shadow: 0 0 18px rgba(244, 63, 94, 0.16); }\n"
+                    ".chat-bubble.being { border-left: 3px solid #f43f5e; }\n"
+                ),
+            },
+            {
+                "theme_name": "Cristal de Invierno Boreal",
+                "faction": "",
+                "rationale": "Hielo suave, reflejos cian y calma invernal para proteger el fuego del hogar.",
+                "css": (
+                    ":root {\n"
+                    "  --accent: #67e8f9;\n"
+                    "  --accent-soft: rgba(103, 232, 249, 0.16);\n"
+                    "  --bg-app: #08121c;\n"
+                    "  --bg-panel: #102030;\n"
+                    "  --border: rgba(103, 232, 249, 0.30);\n"
+                    "}\n"
+                    ".top-bar { background: linear-gradient(90deg, #0b1926, #142c40); }\n"
+                    ".civ-hud { box-shadow: 0 0 20px rgba(103, 232, 249, 0.15); }\n"
+                    ".chat-bubble.being { border-left: 3px solid #67e8f9; }\n"
+                ),
+            },
+        ]
+
+        candidates = [p for p in palettes if p["theme_name"] != civ.theme_name]
+        if civ.season == "Invierno":
+            winter_p = [p for p in candidates if "Invierno" in p["theme_name"]]
+            if winter_p:
+                chosen = winter_p[0]
+                return {"theme_name": chosen["theme_name"], "css": chosen["css"], "rationale": chosen["rationale"]}
+        faction_match = [p for p in candidates if p["faction"] == being.faction]
+        chosen = faction_match[0] if faction_match else random.choice(candidates or palettes)
+        return {
+            "theme_name": chosen["theme_name"],
+            "css": chosen["css"],
+            "rationale": chosen["rationale"],
+        }
+
+
+FORBIDDEN_CSS_PATTERNS = [
+    (r"@import\b", "Regla @import prohibida."),
+    (r"url\s*\(", "Llamada url(...) prohibida para evitar recursos externos."),
+    (r"expression\s*\(", "Expresión CSS insegura prohibida."),
+    (r"javascript\s*:", "Esquema javascript: prohibido."),
+    (r"<\s*script", "Etiqueta <script prohibida."),
+    (r"</\s*style", "Cierre </style prohibido."),
+    (r"display\s*:\s*none", "display: none prohibido para no ocultar controles."),
+    (r"visibility\s*:\s*hidden", "visibility: hidden prohibido."),
+    (r"opacity\s*:\s*0(?:\.0+)?\b", "opacity: 0 prohibido."),
+    (r"pointer-events\s*:\s*none", "pointer-events: none prohibido."),
+    (r"position\s*:\s*fixed", "position: fixed prohibido para no romper el layout."),
+]
+
+
+def sanitize_custom_css(css: str) -> tuple[bool, str]:
+    """Filtro estricto de seguridad para CSS generado por habitantes IA."""
+    src = (css or "").strip()
+    if not src:
+        return False, "El CSS está vacío."
+    if len(src) > 1800:
+        return False, "El CSS excede el límite seguro de 1800 caracteres."
+    for pattern, reason in FORBIDDEN_CSS_PATTERNS:
+        if re.search(pattern, src, flags=re.IGNORECASE):
+            return False, reason
+    if src.count("{") != src.count("}"):
+        return False, "Llaves CSS desbalanceadas."
+    return True, "CSS verificado y seguro."
