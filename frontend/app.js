@@ -1125,6 +1125,10 @@ els.canvas.addEventListener(
 els.btnZoomIn.addEventListener("click", () => renderer.zoomIn());
 els.btnZoomOut.addEventListener("click", () => renderer.zoomOut());
 els.btnZoomReset.addEventListener("click", () => renderer.resetView());
+$("btn-map-fullscreen")?.addEventListener("click", () => {
+  document.body.classList.toggle("map-expanded");
+  setTimeout(() => renderer.resize(), 60);
+});
 
 els.canvas.addEventListener("mousemove", (e) => {
   if (camDrag.active) {
@@ -1413,10 +1417,14 @@ els.btnExpandMap.addEventListener("click", async () => {
       method: "POST",
       body: JSON.stringify(payload),
     });
-    const zoneName = res?.zone?.name || "Nueva zona fronteriza";
-    const dims = res?.world_width && res?.world_height ? ` (${res.world_width}×${res.world_height})` : "";
-    showToast(`🧭 ¡Mapa expandido! Nueva zona: ${zoneName}${dims}`, "success");
-    renderer.resetView();
+    if (res && res.ok === false) {
+      showToast(res.message || "El mapa ya alcanzó su límite de expansión.", "info");
+    } else {
+      const zoneName = res?.zone?.name || "Nueva zona fronteriza";
+      const dims = res?.world_width && res?.world_height ? ` (${res.world_width}×${res.world_height})` : "";
+      showToast(`🧭 ¡Mapa expandido! Nueva zona: ${zoneName}${dims}`, "success");
+      renderer.resetView();
+    }
   } catch (err) {
     showToast(`No se pudo expandir el mapa: ${err.message}`, "error");
   } finally {

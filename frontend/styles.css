@@ -2257,3 +2257,12 @@ html, body {
   background: rgba(30, 41, 59, 0.6);
   border: 1px solid var(--border);
 }
+
+/* === Modo mapa ampliado (ocultar panel lateral y diario) === */
+body.map-expanded .sidebar,
+body.map-expanded .journal-panel {
+  display: none !important;
+}
+body.map-expanded .stage-column {
+  padding: 6px;
+}

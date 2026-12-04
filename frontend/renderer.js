@@ -145,7 +145,7 @@ export class WorldRenderer {
 
   zoomAt(factor, canvasCssX, canvasCssY) {
     const prevZoom = this.zoom;
-    const nextZoom = clamp(prevZoom * factor, 0.45, 2.4);
+    const nextZoom = clamp(prevZoom * factor, 0.25, 4.0);
     if (Math.abs(nextZoom - prevZoom) < 0.0001) return this.zoom;
 
     const wx = (canvasCssX - (this.baseOffsetX + this.panX)) / (this.baseScale * prevZoom);

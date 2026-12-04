@@ -731,7 +731,7 @@ class WorldSimulation:
         if (
             living
             and self.civilization.materials >= 32.0
-            and len(self.zones) < 22
+            and len(self.zones) < 60
             and (now - self._last_auto_expand_at) >= expand_cd
         ):
             self._last_auto_expand_at = now
@@ -1210,7 +1210,7 @@ class WorldSimulation:
                 self._ensure_next_building_planned()
             elif gkind == "festival":
                 self.trigger_event("festival", f"🎉 ¡{spokesperson.name} y el Consejo convocan un Festival comunitario en {civ.name}!")
-            elif gkind == "expand" and self.civilization.materials >= 20.0 and len(self.zones) < 22:
+            elif gkind == "expand" and self.civilization.materials >= 20.0 and len(self.zones) < 60:
                 self._spawn_bg_task(self.expand_map_with_new_zone(being_id=spokesperson.id))
             elif gkind == "invention" and civ.web_research_enabled and not spokesperson.ai_thinking:
                 self._spawn_bg_task(self.trigger_being_research(spokesperson.id, None))
@@ -2149,10 +2149,10 @@ class WorldSimulation:
         being_id: Optional[str] = None,
         custom_name: Optional[str] = None,
     ) -> Dict[str, Any]:
-        if len(self.zones) >= 22:
+        if len(self.zones) >= 60:
             return {
                 "ok": False,
-                "message": "El mapa alcanzó el máximo de 22 zonas exploradas.",
+                "message": "El mapa alcanzó el máximo de 60 zonas exploradas.",
                 "zone": None,
                 "world_width": self.world_width,
                 "world_height": self.world_height,
@@ -2179,17 +2179,17 @@ class WorldSimulation:
             zone_name = f"{zone_name} {len(self.zones) + 1}"
 
         new_w, new_h = 210.0, 150.0
-        # Alternar expansión hacia el Este o hacia el Sur respetando el tope 2400 x 1600
-        expand_east = (self.world_width < 2400) and (
-            self.world_width / 2400.0 <= self.world_height / 1600.0 or self.world_height >= 1600
+        # Alternar expansión hacia el Este o hacia el Sur respetando el tope 6000 x 4000
+        expand_east = (self.world_width < 6000) and (
+            self.world_width / 6000.0 <= self.world_height / 4000.0 or self.world_height >= 4000
         )
 
         cx, cy = 0.0, 0.0
         placed = False
 
-        if expand_east and self.world_width < 2400:
+        if expand_east and self.world_width < 6000:
             old_w = self.world_width
-            self.world_width = min(2400, self.world_width + 260)
+            self.world_width = min(6000, self.world_width + 280)
             cand_x = old_w + (self.world_width - old_w) / 2.0
             for _ in range(16):
                 cand_y = round(random.uniform(130.0, self.world_height - 130.0), 1)
@@ -2200,9 +2200,9 @@ class WorldSimulation:
             if not placed:
                 cx, cy = round(cand_x, 1), round(self.world_height / 2.0, 1)
                 placed = True
-        elif self.world_height < 1600:
+        elif self.world_height < 4000:
             old_h = self.world_height
-            self.world_height = min(1600, self.world_height + 260)
+            self.world_height = min(4000, self.world_height + 280)
             cand_y = old_h + (self.world_height - old_h) / 2.0
             for _ in range(16):
                 cand_x = round(random.uniform(150.0, self.world_width - 150.0), 1)
