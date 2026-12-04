@@ -2206,17 +2206,6 @@ class WorldSimulation:
             if not placed:
                 cx, cy = round(self.world_width / 2.0, 1), round(cand_y, 1)
                 placed = True
-        else:
-            # Mapa al máximo: buscar espacio libre dentro de 2400 x 1600
-            for _ in range(40):
-                cand_x = round(random.uniform(150.0, self.world_width - 150.0), 1)
-                cand_y = round(random.uniform(130.0, self.world_height - 130.0), 1)
-                if not self._overlaps_any_zone(cand_x, cand_y, new_w, new_h, pad=18.0):
-                    cx, cy = cand_x, cand_y
-                    placed = True
-                    break
-            if not placed:
-                cx, cy = round(self.world_width - 160.0, 1), round(self.world_height - 130.0, 1)
 
         zid = f"zone_{uuid.uuid4().hex[:6]}"
         new_zone = Zone(
