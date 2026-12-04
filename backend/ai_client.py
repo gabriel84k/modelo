@@ -331,7 +331,8 @@ class AIClient:
         self,
         messages: List[Dict[str, str]],
         temperature: float = 0.8,
-        max_tokens: int = 240,
+        max_tokens: int = 512,
+        priority: bool = False,
     ) -> Optional[str]:
         if self.provider == "fallback" or not self.base_url:
             return None
@@ -358,8 +359,8 @@ class AIClient:
 
         async with self._semaphore:
             now = time.monotonic()
-            # Pequeño espaciado entre llamadas en APIs de internet para respetar ITPM gratuito
-            if self.provider == "internet":
+            # Pequeño espaciado entre llamadas de fondo en APIs de internet (el chat directo del usuario tiene prioridad)
+            if self.provider == "internet" and not priority:
                 gap = now - self._last_call_ts
                 if gap < 1.0:
                     await asyncio.sleep(1.0 - gap)
@@ -369,11 +370,14 @@ class AIClient:
                 if time.monotonic() < self._endpoint_cooldowns.get(ep_key, 0.0):
                     continue
 
+                # Los modelos con razonamiento interno (gpt-oss, qwen3, gemini-2.5) necesitan margen extra de tokens
+                mod_low = ep["model"].lower()
+                eff_max_tokens = max(max_tokens, 600) if any(k in mod_low for k in ("gpt-oss", "qwen3", "gemini-2.5", "r1")) else max_tokens
                 body: Dict[str, Any] = {
                     "model": ep["model"],
                     "messages": messages,
                     "temperature": temperature,
-                    "max_tokens": max_tokens,
+                    "max_tokens": eff_max_tokens,
                 }
 
                 for attempt in range(2):
@@ -386,19 +390,23 @@ class AIClient:
                         )
                         if resp.status_code == 429:
                             wait_s = 2.0
+                            is_tpd = "tokens per day" in resp.text.lower() or "tpd" in resp.text.lower()
                             m_ms = re.search(r"try again in\s+(\d+(?:\.\d+)?)ms", resp.text, re.IGNORECASE)
+                            m_ms_min = re.search(r"try again in\s+(\d+)m(\d+(?:\.\d+)?)s", resp.text, re.IGNORECASE)
                             m_s = re.search(r"try again in\s+(\d+(?:\.\d+)?)s", resp.text, re.IGNORECASE)
                             if m_ms:
                                 wait_s = float(m_ms.group(1)) / 1000.0 + 0.25
+                            elif m_ms_min:
+                                wait_s = float(m_ms_min.group(1)) * 60.0 + float(m_ms_min.group(2))
                             elif m_s:
                                 wait_s = float(m_s.group(1)) + 0.35
 
-                            # Si es el único endpoint y la espera es muy corta, reintentamos; si hay respaldo, saltamos directo!
-                            if attempt == 0 and wait_s <= 1.5 and len(candidates) == 1:
+                            # Si es una espera cortita (ej. 500ms de ITPM), reintentamos antes de saltar
+                            if attempt == 0 and not is_tpd and wait_s <= (2.5 if priority else 1.5):
                                 await asyncio.sleep(wait_s)
                                 continue
 
-                            cooldown = min(45.0, max(12.0, wait_s))
+                            cooldown = min(300.0, max(60.0, wait_s)) if is_tpd else min(45.0, max(12.0, wait_s))
                             self._endpoint_cooldowns[ep_key] = time.monotonic() + cooldown
                             error_journal.record(
                                 source="ai_client",
@@ -423,12 +431,14 @@ class AIClient:
                         choices = data.get("choices") or []
                         if not choices:
                             break
-                        content = choices[0].get("message", {}).get("content", "")
+                        content = choices[0].get("message", {}).get("content", "") or ""
+                        # Limpiar bloques de pensamiento <think>...</think> si el modelo los incluye en content
+                        content = re.sub(r"<think>.*?</think>", "", str(content), flags=re.DOTALL | re.IGNORECASE).strip()
                         if content:
                             self.connected = True
                             self.active_model = ep["model"]
                             self.status_message = f"Conectado ({ep['label']}: {ep['model']})"
-                            return str(content).strip()
+                            return content
                         break
                     except Exception as exc:
                         self._endpoint_cooldowns[ep_key] = time.monotonic() + 25.0
@@ -463,10 +473,11 @@ class AIClient:
         if self.base_url:
             add_ep(self.base_url, self.api_key, primary_model, self.provider)
 
-        # Si el principal es Groq, aprovechar automáticamente el 2do modelo gratis de Groq (cuota separada por modelo!)
+        # Si el principal es Groq, aprovechar automáticamente los otros modelos gratis de Groq (cuotas separadas por modelo!)
         if "api.groq.com" in (self.base_url or "") and self.api_key:
-            alt_groq = "qwen/qwen3.8-27b" if primary_model != "qwen/qwen3.8-27b" else "openai/gpt-oss-20b"
-            add_ep(self.base_url, self.api_key, alt_groq, "groq-alt")
+            for alt_groq in ("qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b"):
+                if alt_groq != primary_model:
+                    add_ep(self.base_url, self.api_key, alt_groq, "groq-alt")
 
         # Respaldo configurado explícitamente (ej. Gemini, OpenRouter, LM Studio)
         if self.backup_base_url and self.backup_model:
@@ -928,36 +939,32 @@ class AIClient:
             f"- Relaciones: {rel_summary}\n"
             f"- Mundo ahora: {world_summary}\n"
             f"- Recuerdos recientes:\n{recent_memories}\n\n"
-            "Devuelve EXCLUSIVAMENTE un JSON válido con este formato:\n"
-            '{"reply":"tu respuesta directa al usuario (1 a 3 frases naturales)","thought":"lo que piensas en secreto tras oírlo (1 frase corta)","mood_delta": número entre -6 y 10}'
+            "INSTRUCCIONES IMPORTANTES:\n"
+            "- Entiende y responde DIRECTAMENTE a lo que te pregunta o dice el usuario (no des respuestas genéricas ni evasivas).\n"
+            "- Responde en texto natural en español (sin JSON, sin comillas raras, sin markdown), en 1 a 4 frases claras, cercanas y con tu propia personalidad."
         )
 
         messages: List[Dict[str, str]] = [{"role": "system", "content": system_prompt}]
-        for msg in being.chat_history[-6:]:
+        for msg in being.chat_history[-8:]:
             role = "user" if msg.role == "user" else "assistant"
             messages.append({"role": role, "content": msg.text})
         messages.append({"role": "user", "content": user_message})
 
-        raw = await self._chat_completion(messages=messages, temperature=0.82, max_tokens=280)
+        raw = await self._chat_completion(messages=messages, temperature=0.75, max_tokens=700, priority=True)
         if raw:
+            # Si por alguna razón devolvió JSON igual, extraemos reply limpiamente
             parsed = _extract_json_object(raw)
             if parsed and parsed.get("reply"):
-                try:
-                    delta = float(parsed.get("mood_delta", 4.0))
-                except Exception:
-                    delta = 4.0
-                delta = max(-8.0, min(12.0, delta))
-                return {
-                    "reply": _clip(parsed["reply"], 360),
-                    "thought": _clip(parsed.get("thought") or "Me hace pensar lo que me dijo el Observador.", 130),
-                    "mood_delta": delta,
-                    "ai_source": f"{self.provider}:{self._effective_model()}",
-                }
+                reply_text = _clip(parsed["reply"], 500)
+                thought_text = _clip(parsed.get("thought") or "Me dejó pensando nuestra charla con el Observador.", 130)
+            else:
+                reply_text = _clip(raw, 500)
+                thought_text = f"Conversé con el Observador sobre: «{_clip(user_message, 65)}»."
             return {
-                "reply": _clip(raw, 360),
-                "thought": "Siento que alguien desde arriba realmente me escucha.",
-                "mood_delta": 4.0,
-                "ai_source": f"{self.provider}:{self._effective_model()}",
+                "reply": reply_text,
+                "thought": thought_text,
+                "mood_delta": 5.0,
+                "ai_source": f"{self.provider}:{self.active_model or self._effective_model()}",
             }
 
         return self._fallback_talk_with_user(being, user_message, world_summary, civilization)
