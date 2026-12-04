@@ -1419,6 +1419,18 @@ class WorldSimulation:
     # ------------------------------------------------------------------
     # Decisiones IA y diálogos autónomos
     # ------------------------------------------------------------------
+    def _elder_wise_ids(self, top_n: int = 4) -> Set[str]:
+        """Devuelve los IDs de los habitantes vivos más viejos y sabios que usan el LLM en segundo plano."""
+        living = self._living_beings()
+        if len(living) <= top_n:
+            return {b.id for b in living}
+        ranked = sorted(
+            living,
+            key=lambda b: (b.needs.knowledge + b.age_days * 1.5),
+            reverse=True,
+        )
+        return {b.id for b in ranked[:top_n]}
+
     async def _run_ai_decision(self, being_id: str, gen: int) -> None:
         being = self.beings.get(being_id)
         if not being or not being.alive or gen != self._generation or being.ai_thinking:
@@ -1432,13 +1444,23 @@ class WorldSimulation:
                 for o in self._living_beings()
                 if o.id != being.id and math.hypot(o.x - being.x, o.y - being.y) < 170
             ]
-            result = await self.ai.decide_action(
-                being,
-                self._world_summary(),
-                nearby,
-                self.civilization,
-                zones=self.zones,
-            )
+            use_llm = being.id in self._elder_wise_ids(top_n=4)
+            if use_llm:
+                result = await self.ai.decide_action(
+                    being,
+                    self._world_summary(),
+                    nearby,
+                    self.civilization,
+                    zones=self.zones,
+                )
+            else:
+                result = self.ai._fallback_decide_action(
+                    being,
+                    self._world_summary(),
+                    nearby,
+                    self.civilization,
+                    zones=self.zones,
+                )
             if gen != self._generation or being_id not in self.beings or not self.beings[being_id].alive:
                 return
 
