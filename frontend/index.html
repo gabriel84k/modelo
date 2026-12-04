@@ -482,7 +482,11 @@
           <h3 id="modal-civ-title">🏛️ Civilización</h3>
           <span id="modal-civ-subtitle" class="modal-sub">Era actual y progreso colectivo</span>
         </div>
-        <button type="button" class="btn-icon modal-close" data-close="modal-civ" aria-label="Cerrar">✕</button>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <a href="/api/civilization/export-wisdom?format=md" class="btn btn-secondary btn-xs" download title="Descargar toda la sabiduría en Markdown">📥 Exportar .md</a>
+          <a href="/api/civilization/export-wisdom?format=json" class="btn btn-ghost btn-xs" download title="Descargar toda la sabiduría en JSON">📦 .json</a>
+          <button type="button" class="btn-icon modal-close" data-close="modal-civ" aria-label="Cerrar">✕</button>
+        </div>
       </div>
       <div class="modal-body">
         <div class="civ-summary-grid">

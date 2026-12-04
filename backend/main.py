@@ -9,7 +9,7 @@ from typing import Any, Dict
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel
 
 from .ai_client import AIClient
@@ -158,6 +158,133 @@ async def update_civilization_settings(req: CivSettingsRequest) -> CivilizationS
 @app.post("/api/civilization/council")
 async def convene_council_now() -> Dict[str, Any]:
     return await simulation.convene_autonomous_council()
+
+
+@app.get("/api/civilization/export-wisdom")
+async def export_civilization_wisdom(format: str = "md"):
+    """Exporta toda la sabiduría recolectada (descubrimientos, inventos, leyes, plugins, propuestas y memorias)."""
+    snap = simulation.get_snapshot()
+    civ = snap.civilization
+    slug = "".join(c.lower() if c.isalnum() else "_" for c in civ.name).strip("_") or "civilizacion"
+    filename_base = f"sabiduria_{slug}_dia_{snap.day}"
+
+    if format.lower() == "json":
+        payload = {
+            "exported_at": snap.time_str,
+            "day": snap.day,
+            "civilization": {
+                "name": civ.name,
+                "era": civ.era,
+                "science": civ.science,
+                "discoveries": list(civ.discoveries),
+                "inventions": [i.model_dump() for i in civ.inventions],
+                "laws": [l.model_dump() for l in getattr(civ, "laws", [])],
+                "world_rules": civ.world_rules.model_dump(),
+                "code_proposals": [p.model_dump() for p in civ.code_proposals],
+                "plugins": [p.model_dump() for p in civ.plugins],
+                "buildings": [b.model_dump() for b in civ.buildings],
+                "deceased": list(civ.deceased),
+            },
+            "zones": [z.model_dump() for z in snap.zones],
+            "beings_wisdom": [
+                {
+                    "name": b.name,
+                    "role": b.role,
+                    "age_days": b.age_days,
+                    "alive": b.alive,
+                    "knowledge": b.needs.knowledge,
+                    "personal_goal": getattr(b, "personal_goal", ""),
+                    "thought": b.thought,
+                    "memories": [m.model_dump() for m in b.memories],
+                }
+                for b in snap.beings
+            ],
+        }
+        return JSONResponse(
+            content=payload,
+            headers={"Content-Disposition": f'attachment; filename="{filename_base}.json"'},
+        )
+
+    # Formato Markdown legible (Enciclopedia)
+    lines = [
+        f"# 📚 Enciclopedia y Sabiduría de {civ.name}",
+        "",
+        f"- **Fecha del mundo:** {snap.time_str}",
+        f"- **Era:** {civ.era}",
+        f"- **Ciencia acumulada:** {civ.science:.1f}",
+        f"- **Territorio explorado:** {snap.world_width}×{snap.world_height} ({len(snap.zones)} zonas)",
+        f"- **Habitantes vivos:** {sum(1 for b in snap.beings if b.alive)} · **Fallecidos:** {len(civ.deceased)}",
+        "",
+        "## 🔬 Descubrimientos Científicos",
+    ]
+    if civ.discoveries:
+        for d in civ.discoveries:
+            lines.append(f"- {d}")
+    else:
+        lines.append("- *(Aún sin descubrimientos registrados)*")
+
+    lines.append("")
+    lines.append("## 💡 Inventos e Investigaciones en Internet")
+    if civ.inventions:
+        for inv in civ.inventions:
+            src = f" — [Fuente]({inv.source_url})" if inv.source_url else ""
+            lines.append(f"- **{inv.name}** *(por {inv.inventor}, {inv.time})*: {inv.description} *(Tema: {inv.research_topic})*{src}")
+    else:
+        lines.append("- *(Aún sin inventos registrados)*")
+
+    laws = getattr(civ, "laws", []) or []
+    lines.append("")
+    lines.append("## ⚖️ Leyes y Principios de la Civilización")
+    if laws:
+        for law in laws:
+            lines.append(f"- **{law.title}** *(propuesta por {law.proposed_by}, {law.created_at})*: {law.description}")
+    else:
+        lines.append("- *(Aún sin leyes promulgadas)*")
+
+    lines.append("")
+    lines.append("## 🔌 Plugins de Código Escritos por los Habitantes")
+    if civ.plugins:
+        for pl in civ.plugins:
+            lines.append(f"### {pl.name} (`{pl.status}` · ejecuciones: {pl.runs})")
+            lines.append(f"- **Autor:** {pl.author} ({pl.created_at})")
+            lines.append(f"- **Descripción:** {pl.description}")
+            lines.append("```python")
+            lines.append(pl.code)
+            lines.append("```")
+    else:
+        lines.append("- *(Aún sin plugins creados)*")
+
+    lines.append("")
+    lines.append("## 🧬 Propuestas del Libro del Universo")
+    if civ.code_proposals:
+        for pr in civ.code_proposals:
+            lines.append(f"- **{pr.title}** (`{pr.status}`) por *{pr.author}* sobre `{pr.target_file}`: {pr.rationale}")
+    else:
+        lines.append("- *(Aún sin propuestas de código)*")
+
+    lines.append("")
+    lines.append("## 🧠 Sabiduría y Recuerdos de los Habitantes")
+    ranked_beings = sorted(snap.beings, key=lambda b: (b.needs.knowledge + b.age_days * 1.5), reverse=True)
+    for b in ranked_beings:
+        estado = "Vivo" if b.alive else f"Fallecido ({b.cause_of_death})"
+        lines.append(f"### {b.name} — {b.role} ({b.age_days:.1f} días · Conocimiento: {b.needs.knowledge:.0f}% · {estado})")
+        lines.append(f"- **Origen:** {b.circumstances.origin}")
+        lines.append(f"- **Ambición:** {b.circumstances.ambition}")
+        if getattr(b, "personal_goal", ""):
+            lines.append(f"- **Objetivo actual:** {b.personal_goal}")
+        lines.append(f"- **Último pensamiento:** «{b.thought}»")
+        if b.memories:
+            lines.append("- **Recuerdos clave:**")
+            for m in b.memories[-8:]:
+                lines.append(f"  - [{m.time}] {m.text}")
+        lines.append("")
+
+    md_text = "\n".join(lines)
+    return PlainTextResponse(
+        content=md_text,
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename_base}.md"'},
+    )
 
 
 @app.post("/api/beings/{being_id}/research")
