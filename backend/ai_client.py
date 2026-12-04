@@ -14,6 +14,7 @@ import httpx
 
 from .models import (
     ACTION_DEFAULT_ZONE,
+    ADVANCED_BUILDING_CATALOG,
     AIConfigPublic,
     AIConfigUpdate,
     AIReviewResult,
@@ -22,6 +23,7 @@ from .models import (
     WorldPluginInfo,
     WorldRules,
     ZONES_BY_ID,
+    Zone,
 )
 from .error_log import error_journal
 from .research import ALLOWLISTED_WORLD_FILES
@@ -47,8 +49,54 @@ PROVIDER_DEFAULT_URLS: Dict[str, str] = {
     "fallback": "",
 }
 
-VALID_ACTIONS = {"eat", "rest", "work", "socialize", "explore", "study", "farm", "build", "heal", "wander"}
+VALID_ACTIONS = {
+    "eat",
+    "rest",
+    "work",
+    "socialize",
+    "explore",
+    "study",
+    "farm",
+    "build",
+    "heal",
+    "teach",
+    "craft",
+    "celebrate",
+    "govern",
+    "wander",
+}
 VALID_ZONES = set(ZONES_BY_ID.keys())
+
+ACTION_PREFERRED_ZONE_TYPES: Dict[str, List[str]] = {
+    "eat": ["food"],
+    "rest": ["rest"],
+    "work": ["work", "nature"],
+    "craft": ["work"],
+    "farm": ["farm"],
+    "build": ["social", "work"],
+    "study": ["knowledge"],
+    "teach": ["knowledge", "social"],
+    "heal": ["rest", "nature"],
+    "socialize": ["social", "food"],
+    "celebrate": ["social", "food"],
+    "govern": ["social", "knowledge"],
+    "explore": ["nature", "knowledge", "work", "farm"],
+    "wander": ["social", "nature", "work", "farm", "knowledge"],
+}
+
+ACTION_LABELS_SHORT: Dict[str, str] = {
+    "farm": "cultivar los campos",
+    "build": "levantar la obra",
+    "study": "investigar",
+    "teach": "enseñar a otros",
+    "work": "reunir materiales",
+    "craft": "forjar herramientas",
+    "explore": "explorar",
+    "socialize": "charlar",
+    "celebrate": "animar el ambiente",
+    "govern": "planificar proyectos",
+    "eat": "comer algo rico",
+}
 
 
 def _normalize_base_url(url: str) -> str:
@@ -365,15 +413,36 @@ class AIClient:
             return "Civilización en formación."
         in_progress = [f"{b.name} ({b.progress:.0f}%)" for b in civ.buildings if not b.completed]
         completed = [b.name for b in civ.buildings if b.completed]
-        disc = ", ".join(civ.discoveries) if civ.discoveries else "ninguno aún"
+        disc = ", ".join(civ.discoveries[-6:]) if civ.discoveries else "ninguno aún"
         b_prog = ", ".join(in_progress[:3]) if in_progress else "ninguna en curso"
-        b_done = ", ".join(completed) if completed else "ninguna aún"
+        b_done = ", ".join(completed[-6:]) if completed else "ninguna aún"
+        goal_str = (
+            f"{civ.active_goal.title} ({civ.active_goal.progress:.0f}%)"
+            if civ.active_goal and not civ.active_goal.completed
+            else "por definir en el próximo consejo"
+        )
+        laws_str = ", ".join(l.title for l in civ.laws[-4:]) if civ.laws else "ninguna aún"
         return (
-            f"Civilización '{civ.name}' (Era: {civ.era}) | Comida={civ.food:.0f}, "
-            f"Materiales={civ.materials:.0f}, Ciencia={civ.science:.0f}, Cultivos={civ.crops_planted} | "
-            f"Descubrimientos: {disc} | Construidas: {b_done} | En obra: {b_prog} | "
+            f"Civilización '{civ.name}' (Era: {civ.era}, Estación: {civ.season}, Autonomía Nv.{civ.autonomy_level}) | "
+            f"Comida={civ.food:.0f}, Materiales={civ.materials:.0f}, Ciencia={civ.science:.0f}, Cultivos={civ.crops_planted} | "
+            f"Meta colectiva: {goal_str} | Leyes: {laws_str} | "
+            f"Descubrimientos({len(civ.discoveries)}): {disc} | Construidas({len(completed)}): {b_done} | En obra: {b_prog} | "
             f"Fallecidos: {len(civ.deceased)}"
         )
+
+    @staticmethod
+    def _pick_zone_for_action(action: str, zones: Optional[List[Zone]]) -> str:
+        if not zones:
+            return ACTION_DEFAULT_ZONE.get(action, "plaza")
+        preferred_types = ACTION_PREFERRED_ZONE_TYPES.get(action, ["social"])
+        matching = [z for z in zones if z.type in preferred_types]
+        if matching:
+            # Give newly founded frontier zones a healthy chance to be visited
+            custom = [z for z in matching if z.is_custom]
+            if custom and random.random() < 0.45:
+                return random.choice(custom).id
+            return random.choice(matching).id
+        return ACTION_DEFAULT_ZONE.get(action, zones[0].id)
 
     async def decide_action(
         self,
@@ -381,6 +450,7 @@ class AIClient:
         world_summary: str,
         nearby_beings: List[str],
         civilization: Optional[CivilizationState] = None,
+        zones: Optional[List[Zone]] = None,
     ) -> Dict[str, Any]:
         recent_memories = "; ".join(m.text for m in being.memories[-4:]) or "Aún está formando sus primeros recuerdos."
         rel_summary = ", ".join(
@@ -392,15 +462,23 @@ class AIClient:
         )
         civ_str = self._civ_summary(civilization)
 
+        available_zones = zones or list(ZONES_BY_ID.values())
+        valid_zone_ids = {z.id for z in available_zones}
+        zone_catalog = ", ".join(f"{z.id} ({z.name}, {z.type})" for z in available_zones[:14])
+
         system_prompt = (
-            "Eres la mente consciente de un habitante de una pequeña civilización 2D viva llamada Vida IA 2D. "
+            "Eres la mente consciente y proactiva de un habitante de la civilización 2D autónoma 'Vida IA 2D'. "
+            "Nunca te quedes sin propósito: siempre busca contribuir al progreso colectivo, aprender, enseñar, construir, crear cultura o explorar nuevas zonas. "
             "Responde SIEMPRE en español y EXCLUSIVAMENTE con un objeto JSON válido sin texto extra. "
-            "Acciones posibles: eat (comer en tavern), rest (descansar en homes), work (recolectar materiales en market/forest), "
-            "farm (cultivar comida en farm), build (construir estructuras en plaza/market), study (estudiar ciencia en library), "
-            "heal (curarse en homes/forest), socialize (charlar en plaza), explore (explorar forest), wander.\n"
+            "Acciones posibles: eat (comer), rest (descansar), work (recolectar materiales), craft (forjar herramientas y riqueza en zona work), "
+            "farm (cultivar en zona farm), build (construir obra activa), study (estudiar en zona knowledge), "
+            "teach (enseñar saber a otros en knowledge/social), heal (curarse en rest/nature), "
+            "socialize (charlar), celebrate (música/cultura en social/food), govern (coordinar proyectos en social/knowledge), "
+            "explore (explorar zonas nuevas o naturaleza), wander.\n"
             "Formato exacto:\n"
-            '{"action":"eat|rest|work|socialize|explore|study|farm|build|heal|wander",'
-            '"target_zone":"plaza|homes|market|tavern|forest|library|farm",'
+            '{"action":"eat|rest|work|craft|socialize|celebrate|govern|explore|study|teach|farm|build|heal|wander",'
+            '"target_zone":"id exacto de una zona disponible",'
+            '"personal_goal":"objetivo breve actual (máx 75 caracteres)",'
             '"thought":"pensamiento breve en primera persona (máx 110 caracteres)",'
             '"speech":"frase corta en voz alta o cadena vacía (máx 85 caracteres)"}'
         )
@@ -410,17 +488,18 @@ class AIClient:
             f"Origen: {being.circumstances.origin}. Lugar natal: {being.circumstances.birthplace}.\n"
             f"Personalidad: {being.circumstances.personality}.\n"
             f"Ambición: {being.circumstances.ambition}.\n"
-            f"Historia inicial: {being.circumstances.starting_story}\n"
+            f"Meta personal previa: {being.personal_goal or 'aún explorando su vocación'}.\n"
             f"Estado actual: zona={being.zone}, acción previa={being.current_action}.\n"
             f"Necesidades (0-100): salud={being.needs.health:.0f}, hambre={being.needs.hunger:.0f}, "
             f"energía={being.needs.energy:.0f}, ánimo={being.needs.mood:.0f}, "
             f"social={being.needs.social:.0f}, dinero={being.needs.wealth:.0f}, conocimiento={being.needs.knowledge:.0f}.\n"
+            f"Zonas disponibles: {zone_catalog}\n"
             f"Civilización: {civ_str}\n"
             f"Mundo: {world_summary}\n"
             f"Cerca de ti: {nearby_str}\n"
             f"Relaciones: {rel_summary}\n"
             f"Recuerdos recientes: {recent_memories}\n"
-            "Elige tu próxima acción cuidando tu supervivencia, salud, la comida/obras de la civilización y tu personalidad."
+            "Elige tu próxima acción concreta para hacer avanzar tu vida y la civilización (apoya la meta colectiva cuando tenga sentido)."
         )
 
         raw = await self._chat_completion(
@@ -429,7 +508,7 @@ class AIClient:
                 {"role": "user", "content": user_prompt},
             ],
             temperature=0.85,
-            max_tokens=190,
+            max_tokens=220,
         )
 
         if raw:
@@ -437,21 +516,29 @@ class AIClient:
             if parsed:
                 action = str(parsed.get("action", "")).strip().lower()
                 if action not in VALID_ACTIONS:
-                    action = "wander"
-                target_zone = str(parsed.get("target_zone", "")).strip().lower()
-                if target_zone not in VALID_ZONES:
-                    target_zone = ACTION_DEFAULT_ZONE.get(action, "plaza")
-                thought = _clip(parsed.get("thought") or "Pienso en cuál será mi siguiente paso.", 120)
+                    action = "explore"
+                target_zone = str(parsed.get("target_zone", "")).strip()
+                if target_zone not in valid_zone_ids:
+                    # Try case-insensitive match by id or name
+                    tz_low = target_zone.lower()
+                    matched = next(
+                        (z.id for z in available_zones if z.id.lower() == tz_low or z.name.lower() == tz_low),
+                        None,
+                    )
+                    target_zone = matched or self._pick_zone_for_action(action, available_zones)
+                thought = _clip(parsed.get("thought") or "Pienso en cómo impulsar a nuestra civilización hoy.", 120)
                 speech = _clip(parsed.get("speech") or "", 90)
+                personal_goal = _clip(parsed.get("personal_goal") or being.personal_goal or "", 80)
                 return {
                     "action": action,
                     "target_zone": target_zone,
+                    "personal_goal": personal_goal,
                     "thought": thought,
                     "speech": speech,
                     "ai_source": f"{self.provider}:{self._effective_model()}",
                 }
 
-        return self._fallback_decide_action(being, world_summary, nearby_beings, civilization)
+        return self._fallback_decide_action(being, world_summary, nearby_beings, civilization, available_zones)
 
     def _fallback_decide_action(
         self,
@@ -459,6 +546,7 @@ class AIClient:
         world_summary: str,
         nearby_beings: List[str],
         civilization: Optional[CivilizationState] = None,
+        zones: Optional[List[Zone]] = None,
     ) -> Dict[str, Any]:
         n = being.needs
         p = being.circumstances.personality.lower()
@@ -466,12 +554,17 @@ class AIClient:
         civ_food = civilization.food if civilization else 50.0
         civ_materials = civilization.materials if civilization else 30.0
         has_open_building = bool(civilization and any(not b.completed for b in civilization.buildings))
+        active_goal = civilization.active_goal if civilization and civilization.active_goal and not civilization.active_goal.completed else None
+        available_zones = zones or list(ZONES_BY_ID.values())
+        zones_by_id = {z.id: z for z in available_zones}
+        personal_goal = being.personal_goal
 
         # 1. Salud / enfermedad primero
         if being.is_sick or n.health < 55:
             action = "heal"
-            zone = "homes" if random.random() < 0.7 else "forest"
+            zone = self._pick_zone_for_action("heal", available_zones)
             ill_label = being.illness or "malestar"
+            personal_goal = f"Recuperarse de {ill_label.lower()}"
             thoughts = [
                 f"Siento {ill_label.lower()}; debo cuidarme y descansar antes de empeorar.",
                 "Sin salud no podré ayudar a la civilización. Voy a recuperarme.",
@@ -485,136 +578,214 @@ class AIClient:
         # 2. Hambre crítica
         elif n.hunger < 38:
             if civ_food > 2.0:
-                action, zone = "eat", "tavern"
+                action = "eat"
+                zone = self._pick_zone_for_action("eat", available_zones)
+                personal_goal = "Reponer fuerzas en la taberna"
                 thoughts = [
                     "Me ruge el estómago; pasaré por la taberna a comer algo.",
-                    "Necesito reponer fuerzas antes de seguir trabajando.",
+                    "Necesito reponer fuerzas antes de seguir construyendo.",
                 ]
                 speeches = ["¡Qué hambre! Voy a comer a la taberna.", ""]
             else:
-                action, zone = "farm", "farm"
+                action = "farm"
+                zone = self._pick_zone_for_action("farm", available_zones)
+                personal_goal = "Asegurar comida cultivando los campos"
                 thoughts = [
                     "¡Nos estamos quedando sin comida! Debo ir a los campos a cultivar ya.",
                     "Si no sembramos pronto, todo el pueblo pasará hambre.",
                 ]
                 speeches = ["¡Falta comida! Voy a cultivar los campos.", ""]
         # 3. Energía crítica
-        elif n.energy < 34:
-            action, zone = "rest", "homes"
+        elif n.energy < 32:
+            action = "rest"
+            zone = self._pick_zone_for_action("rest", available_zones)
+            personal_goal = "Descansar para volver con energía"
             thoughts = [
                 "Estoy agotado, necesito dormir en las cabañas para no enfermar.",
-                "Mis piernas piden descanso antes de continuar.",
+                "Un buen descanso me permitirá rendir el doble mañana.",
             ]
-            speeches = ["Voy a descansar un poco a las cabañas…", ""]
+            speeches = ["Voy a descansar un poco…", ""]
         # 4. Reserva de comida baja de la civilización
-        elif civ_food < 35 and random.random() < 0.65:
-            action, zone = "farm", "farm"
+        elif civ_food < 40 and random.random() < 0.65:
+            action = "farm"
+            zone = self._pick_zone_for_action("farm", available_zones)
+            personal_goal = "Fortalecer las reservas de alimento"
             thoughts = [
                 f"Las reservas de comida de {civilization.name if civilization else 'la aldea'} están bajas; toca cultivar.",
                 "La tierra nos sostendrá si trabajamos juntos en los campos.",
             ]
             speeches = ["Voy a los campos a sembrar más alimento.", "Hay que cuidar la cosecha.", ""]
-        # 5. Hay materiales y obras pendientes -> construir
-        elif has_open_building and civ_materials >= 20 and random.random() < 0.45:
-            action, zone = "build", "plaza"
+        # 5. Hay materiales y obras pendientes -> construir activamente
+        elif has_open_building and civ_materials >= 14 and random.random() < 0.52:
+            action = "build"
+            zone = self._pick_zone_for_action("build", available_zones)
             active_bld = next((b for b in civilization.buildings if not b.completed), None) if civilization else None
             bname = active_bld.name if active_bld else "nuestras estructuras"
+            personal_goal = f"Completar la obra de {bname}"
             thoughts = [
                 f"Tenemos materiales suficientes para avanzar en {bname}.",
-                "Construir juntos hará que nuestra civilización prospere.",
+                "Construir juntos hará que nuestra civilización dé el siguiente salto.",
             ]
             speeches = [f"¡A construir {bname}!", "Manos a la obra por el pueblo.", ""]
-        # 6. Materiales bajos o dinero bajo -> trabajar
-        elif n.wealth < 26 or (has_open_building and civ_materials < 16 and random.random() < 0.5):
-            action, zone = "work", "market"
+        # 6. Materiales bajos o dinero bajo -> trabajar o forjar
+        elif n.wealth < 26 or (has_open_building and civ_materials < 18 and random.random() < 0.6):
+            action = "craft" if n.knowledge >= 30 and random.random() < 0.5 else "work"
+            zone = self._pick_zone_for_action(action, available_zones)
+            personal_goal = "Abastecer materiales y herramientas para la ciudad"
             thoughts = [
-                "Necesitamos más madera y piedra en el taller para seguir creciendo.",
+                "Necesitamos más madera, piedra y herramientas en el taller para seguir expandiéndonos.",
                 f"Con mi origen ({being.circumstances.origin.lower()}), sé el valor del trabajo constante.",
             ]
-            speeches = ["Voy al taller a reunir materiales.", ""]
-        elif n.social < 42:
-            action, zone = "socialize", "plaza"
+            speeches = ["Voy al taller a producir materiales y herramientas.", ""]
+        elif n.social < 40:
+            action = "socialize"
+            zone = self._pick_zone_for_action("socialize", available_zones)
+            personal_goal = "Fortalecer lazos con otros habitantes"
             thoughts = [
-                "Llevo demasiado tiempo en silencio; quiero charlar en la plaza.",
-                "Me pregunto cómo se sienten los demás hoy.",
+                "Llevo demasiado tiempo en silencio; quiero charlar e intercambiar ideas.",
+                "Me pregunto qué nuevos proyectos tienen en mente los demás.",
             ]
-            speeches = ["¡Hola a todos en la plaza!", ""]
+            speeches = ["¡Hola a todos! ¿Qué novedades hay?", ""]
         elif n.mood < 46:
-            action, zone = "explore", "forest"
+            action = "celebrate" if random.random() < 0.45 else "explore"
+            zone = self._pick_zone_for_action(action, available_zones)
+            personal_goal = "Renovar el ánimo y buscar inspiración"
             thoughts = [
-                "Necesito respirar aire puro junto al lago y despejar la mente.",
-                "El bosque siempre me devuelve la calma.",
+                "Necesito música, aire fresco y una nueva perspectiva.",
+                "Explorar nuestros alrededores siempre me devuelve la chispa.",
             ]
-            speeches = ["Voy al bosque a despejarme un poco.", ""]
+            speeches = ["¡Vamos a animar un poco el ambiente!", "Voy a explorar un rato.", ""]
         else:
-            weights: List[tuple[str, str, float]] = [
-                ("farm", "farm", 1.3),
-                ("study", "library", 1.25),
-                ("work", "market", 1.15),
-                ("socialize", "plaza", 1.1),
-                ("explore", "forest", 1.0),
-                ("eat", "tavern", 0.7),
+            weights: List[tuple[str, float]] = [
+                ("farm", 1.25),
+                ("study", 1.35),
+                ("work", 1.15),
+                ("craft", 1.1),
+                ("socialize", 0.95),
+                ("explore", 1.15),
+                ("celebrate", 0.75),
+                ("govern", 0.7),
             ]
-            if has_open_building and civ_materials >= 12:
-                weights.append(("build", "plaza", 1.5))
-            if any(k in p for k in ("curios", "filosóf", "seren", "metódic")) or "erudit" in o:
-                weights.append(("study", "library", 2.2))
-            if any(k in p for k in ("ambicios", "pragmát", "trabajad")) or "comerciante" in o:
-                weights.append(("work", "market", 1.8))
-                if has_open_building:
-                    weights.append(("build", "plaza", 1.6))
-            if any(k in p for k in ("soñador", "poétic", "intuitiv")) or "tormenta" in o:
-                weights.append(("explore", "forest", 1.9))
-            if "agricultor" in o or "humilde" in o:
-                weights.append(("farm", "farm", 2.0))
+            if has_open_building and civ_materials >= 10:
+                weights.append(("build", 1.9))
+            if n.knowledge >= 40:
+                weights.append(("teach", 1.55))
+            if being.role in ("Erudito", "Sabio") or any(k in p for k in ("curios", "filosóf", "seren", "metódic")) or "erudit" in o:
+                weights.append(("study", 2.1))
+                weights.append(("teach", 1.3))
+            if being.role in ("Comerciante", "Artesano") or any(k in p for k in ("ambicios", "pragmát", "trabajad")) or "comerciante" in o:
+                weights.append(("craft", 1.9))
+                weights.append(("work", 1.5))
+            if being.role == "Constructor" and has_open_building:
+                weights.append(("build", 2.4))
+            if being.role == "Explorador" or any(k in p for k in ("soñador", "poétic", "intuitiv", "aventur")) or "tormenta" in o:
+                weights.append(("explore", 2.0))
+            if being.role == "Agricultor" or "agricultor" in o or "humilde" in o:
+                weights.append(("farm", 1.9))
             if any(k in p for k in ("alegr", "hablador", "empátic", "carismát")):
-                weights.append(("socialize", "plaza", 1.8))
+                weights.append(("celebrate", 1.5))
+                weights.append(("socialize", 1.4))
+            if being.age_days >= 10.0:
+                weights.append(("govern", 1.2))
 
-            total = sum(w for _, _, w in weights)
+            # Alinear decisiones con la Meta Colectiva actual de la civilización
+            if active_goal:
+                gk = active_goal.kind
+                if gk == "build" and has_open_building:
+                    weights.append(("build", 2.6))
+                    weights.append(("work", 1.2))
+                elif gk in ("science", "invention", "plugin"):
+                    weights.append(("study", 2.5))
+                    weights.append(("teach", 1.3))
+                elif gk == "food":
+                    weights.append(("farm", 2.6))
+                elif gk == "materials":
+                    weights.append(("work", 2.2))
+                    weights.append(("craft", 2.0))
+                elif gk == "expand":
+                    weights.append(("explore", 2.4))
+                    weights.append(("work", 1.3))
+                elif gk == "festival":
+                    weights.append(("celebrate", 2.4))
+                    weights.append(("socialize", 1.6))
+
+            total = sum(w for _, w in weights)
             pick = random.uniform(0, total)
             acc = 0.0
-            action, zone = "wander", "plaza"
-            for a, z, w in weights:
+            action = "explore"
+            for a, w in weights:
                 acc += w
                 if pick <= acc:
-                    action, zone = a, z
+                    action = a
                     break
+
+            zone = self._pick_zone_for_action(action, available_zones)
+            zobj = zones_by_id.get(zone)
+            zname = zobj.name if zobj else zone
+
+            goal_by_action = {
+                "farm": f"Cosechar en {zname} para la comunidad",
+                "build": "Impulsar la obra activa de la civilización",
+                "study": f"Investigar nuevos saberes en {zname}",
+                "teach": "Formar a otros habitantes con su conocimiento",
+                "work": f"Reunir recursos clave en {zname}",
+                "craft": f"Forjar herramientas avanzadas en {zname}",
+                "explore": f"Cartografiar y visitar {zname}",
+                "socialize": f"Fortalecer la comunidad en {zname}",
+                "celebrate": f"Organizar música y cultura en {zname}",
+                "govern": "Coordinar el futuro de la civilización",
+                "eat": f"Compartir mesa en {zname}",
+            }
+            personal_goal = goal_by_action.get(action, f"Contribuir activamente en {zname}")
 
             thoughts_by_action = {
                 "farm": [
-                    "Si cuidamos bien los cultivos, nunca pasaremos hambre.",
-                    "Me reconforta sentir la tierra húmeda en los campos.",
+                    f"Si cuidamos bien los cultivos en {zname}, nuestra prosperidad está asegurada.",
+                    "Me reconforta ver crecer el alimento que sostiene a todos.",
                 ],
                 "build": [
-                    "Cada piedra que colocamos acerca a nuestra aldea a una nueva era.",
-                    "Quiero dejar algo duradero para quienes vengan después.",
+                    "Cada piedra que colocamos acerca a nuestra civilización a una nueva era.",
+                    "Quiero dejar una obra duradera para las próximas generaciones.",
                 ],
                 "study": [
-                    f"Quizá en la biblioteca descubra algo útil para {civilization.name if civilization else 'todos'}.",
-                    "El conocimiento es la mejor herramienta contra el hambre y la enfermedad.",
+                    f"Quizá en {zname} encuentre la clave del próximo gran descubrimiento.",
+                    "El conocimiento es el motor que transforma una aldea en una metrópoli.",
+                ],
+                "teach": [
+                    "Compartir lo aprendido hace más fuerte a toda la comunidad.",
+                    "Quiero guiar a los más jóvenes para que superen lo que logramos hoy.",
                 ],
                 "work": [
-                    "Hoy siento impulso para reunir materiales en el taller.",
-                    "Paso a paso construimos un futuro más seguro.",
+                    f"Hoy siento impulso para reunir materiales en {zname}.",
+                    "Sin buenos suministros no podremos levantar nuevas obras ni expandirnos.",
+                ],
+                "craft": [
+                    f"En {zname} puedo perfeccionar herramientas y elevar nuestro oficio.",
+                    "La ingeniería y la artesanía multiplican el esfuerzo de todos.",
                 ],
                 "explore": [
-                    "El bosque guarda hierbas y secretos que pocos notan.",
-                    "Me gusta observar cómo cambia la luz sobre el lago.",
+                    f"Voy a recorrer {zname} en busca de recursos, ideas y nuevos horizontes.",
+                    "Siempre hay algo nuevo por descubrir más allá de la plaza.",
                 ],
                 "socialize": [
-                    "Compartir el día con otros hace que este pueblo se sienta unido.",
-                    "Quiero saber cómo están llevando esta etapa los demás.",
+                    "Compartir ideas con otros hace que este pueblo funcione como un equipo.",
+                    "Quiero escuchar qué proponen mis vecinos para el próximo consejo.",
+                ],
+                "celebrate": [
+                    f"Un poco de música e historias en {zname} renovará el espíritu de todos.",
+                    "Una civilización no vive solo de piedra: necesita arte y alegría.",
+                ],
+                "govern": [
+                    "Es momento de coordinar prioridades y trazar nuevas metas para el pueblo.",
+                    "Si planificamos bien, podremos crecer sin dejar a nadie atrás.",
                 ],
                 "eat": [
-                    "Me apetece pasar por la taberna y compartir una comida caliente.",
-                ],
-                "wander": [
-                    "Camino sin prisa, sintiendo el pulso de nuestra civilización.",
+                    f"Me apetece pasar por {zname} y compartir una comida caliente.",
                 ],
             }
-            thoughts = thoughts_by_action.get(action, ["Observo lo que ocurre a mi alrededor."])
+            thoughts = thoughts_by_action.get(action, ["Busco cómo aportar hoy a la civilización."])
             speeches = [
-                f"Voy rumbo a {ZONES_BY_ID[zone].name}.",
+                f"Voy rumbo a {zname} para {ACTION_LABELS_SHORT.get(action, 'ayudar')}.",
                 "",
                 "",
             ]
@@ -624,6 +795,7 @@ class AIClient:
         return {
             "action": action,
             "target_zone": zone,
+            "personal_goal": _clip(personal_goal, 80),
             "thought": _clip(random.choice(thoughts), 120),
             "speech": _clip(random.choice(speeches), 90),
             "ai_source": "fallback",
@@ -884,8 +1056,93 @@ class AIClient:
         }
 
     # ------------------------------------------------------------------
-    # 4. Síntesis de investigación en Internet -> Invención
+    # 4. Selección de fuente web y síntesis de investigación -> Invención
     # ------------------------------------------------------------------
+    async def suggest_research_source(
+        self,
+        being: Being,
+        topic: str,
+        civ: CivilizationState,
+        recent_urls: Optional[List[str]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Pregunta a la IA qué página web real y pública consumir para investigar el tema."""
+        if self.provider == "fallback" or not self.base_url:
+            return None
+
+        recent_str = ", ".join(recent_urls[:6]) if recent_urls else "ninguna todavía"
+
+        system_prompt = (
+            "Eres el bibliotecario e investigador digital de la civilización 2D 'Vida IA 2D'. "
+            "Cuando un habitante quiere investigar un tema para crear un invento, debes indicar qué página web real "
+            "y de acceso público (sin login ni muro de pago) conviene consumir por HTTP GET para aprender sobre el tema.\n"
+            "IMPORTANTE: Evita proponer Wikipedia por defecto; prioriza fuentes variadas, serias y accesibles "
+            "(por ejemplo: FAO, OMS/WHO, NASA, MedlinePlus, CSIC, UNAM, INTA, Britannica, OpenStax, SciELO, "
+            "National Geographic, BBC, arXiv, Internet Archive, OpenLibrary, etc.) y no repitas URLs usadas recientemente.\n"
+            "Devuelve EXCLUSIVAMENTE JSON válido en español:\n"
+            '{"url":"https://pagina-principal-publica-y-real",'
+            '"fallback_urls":["https://pagina-alternativa-1","https://pagina-alternativa-2"],'
+            '"source_name":"Nombre breve del sitio o institución (máx 40 chars)",'
+            '"search_query":"consulta breve para buscar en otras fuentes si ninguna página responde"}'
+        )
+        user_prompt = (
+            f"Investigador: {being.name} ({being.role}, personalidad: {being.circumstances.personality}).\n"
+            f"Civilización: {self._civ_summary(civ)}\n"
+            f"Tema a investigar: {topic}\n"
+            f"Fuentes usadas recientemente (evitar repetir): {recent_str}\n"
+            "Sugiere una URL real y estable que responda con texto informativo sobre este tema, más 1 o 2 alternativas."
+        )
+
+        raw = await self._chat_completion(
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=0.7,
+            max_tokens=260,
+        )
+        if not raw:
+            return None
+
+        parsed = _extract_json_object(raw)
+        if not parsed:
+            return None
+
+        raw_candidates: List[str] = []
+        primary = parsed.get("url")
+        if isinstance(primary, str) and primary.strip():
+            raw_candidates.append(primary.strip())
+
+        alt_list = parsed.get("fallback_urls") or parsed.get("alternative_urls") or parsed.get("urls") or []
+        if isinstance(alt_list, list):
+            for item in alt_list:
+                if isinstance(item, str) and item.strip():
+                    raw_candidates.append(item.strip())
+
+        urls: List[str] = []
+        seen: set[str] = set()
+        for u in raw_candidates:
+            if not re.match(r"^https?://[^\s]+$", u, flags=re.IGNORECASE):
+                continue
+            cleaned = u.rstrip(".,;)")
+            if cleaned not in seen:
+                seen.add(cleaned)
+                urls.append(cleaned)
+            if len(urls) >= 3:
+                break
+
+        search_query = _clip(parsed.get("search_query") or "", 90)
+        source_name = _clip(parsed.get("source_name") or "", 45)
+
+        if not urls and not search_query:
+            return None
+
+        return {
+            "urls": urls,
+            "source_name": source_name,
+            "search_query": search_query,
+            "ai_source": f"{self.provider}:{self._effective_model()}",
+        }
+
     async def synthesize_invention(
         self,
         being: Being,
@@ -895,10 +1152,17 @@ class AIClient:
     ) -> Dict[str, Any]:
         title = str(research_result.get("title") or topic)
         summary = str(research_result.get("summary") or "")
+        source_name = str(research_result.get("source_name") or "").strip()
+        source_url = str(research_result.get("url") or "").strip()
+        source_line = (
+            f"Fuente consultada: {source_name} ({source_url})"
+            if source_name and source_url
+            else (f"Fuente consultada: {source_url or source_name or 'Biblioteca local'}")
+        )
 
         system_prompt = (
             "Eres un habitante investigador de la civilización 2D 'Vida IA 2D' que acaba de consultar conocimiento real "
-            "del exterior (Internet/Wikipedia) y quiere convertirlo en una invención o avance práctico para su pueblo. "
+            "de Internet y quiere convertirlo en una invención o avance práctico para su pueblo. "
             "Responde SIEMPRE en español y EXCLUSIVAMENTE en JSON válido:\n"
             '{"name":"nombre breve de la invención (máx 60 caracteres)",'
             '"description":"explicación práctica de cómo ayuda a la civilización (máx 170 caracteres)",'
@@ -909,6 +1173,7 @@ class AIClient:
             f"Investigador: {being.name} ({being.role}, personalidad: {being.circumstances.personality}).\n"
             f"Civilización: {self._civ_summary(civ)}\n"
             f"Tema investigado: {topic} | Artículo: {title}\n"
+            f"{source_line}\n"
             f"Resumen encontrado: {summary}\n"
             "Sintetiza una invención útil inspirada en este conocimiento."
         )
@@ -951,12 +1216,24 @@ class AIClient:
         target_file: str,
         code_excerpt: str,
         civ: CivilizationState,
-    ) -> Dict[str, Any]:
+    ) -> Optional[Dict[str, Any]]:
         rules_json = civ.world_rules.model_dump()
+        existing_titles = list(
+            dict.fromkeys(
+                (p.title or "").strip()
+                for p in (civ.code_proposals or [])
+                if (p.title or "").strip()
+            )
+        )[:12]
+        existing_block = (
+            f"Propuestas previas (NO repitas títulos ni ideas ya propuestas): {', '.join(existing_titles)}\n"
+            if existing_titles
+            else ""
+        )
 
         system_prompt = (
             "Eres un habitante sabio de 'Vida IA 2D' que ha logrado leer un fragmento del 'Libro del Universo' "
-            "(el código fuente que gobierna tu mundo). Puedes proponer UNA mejora concreta y segura.\n"
+            "(el código fuente que gobierna tu mundo). Puedes proponer UNA mejora concreta, nueva y segura.\n"
             "Existen dos tipos de cambio:\n"
             '1) "world_rule": ajusta uno o dos multiplicadores en world_rules (claves válidas: '
             "food_yield_mult, heal_rate_mult, science_rate_mult, sickness_chance_mult, build_speed_mult; "
@@ -972,9 +1249,10 @@ class AIClient:
             f"Autor: {being.name} ({being.role}, conocimiento={being.needs.knowledge:.0f}).\n"
             f"Estado civilización: {self._civ_summary(civ)}\n"
             f"Leyes actuales (world_rules): {json.dumps(rules_json)}\n"
+            f"{existing_block}"
             f"Archivo leído: {target_file}\n"
             f"Fragmento del código fuente:\n```\n{code_excerpt[:1800]}\n```\n"
-            "Propón una mejora útil, equilibrada y segura."
+            "Propón una mejora útil, equilibrada, distinta a las previas y segura."
         )
 
         raw = await self._chat_completion(
@@ -1017,58 +1295,118 @@ class AIClient:
         being: Being,
         target_file: str,
         civ: CivilizationState,
-    ) -> Dict[str, Any]:
+    ) -> Optional[Dict[str, Any]]:
         wr = civ.world_rules
+        existing_proposals = civ.code_proposals or []
+        existing_titles = {
+            re.sub(r"\s+", " ", (p.title or "").strip().lower())
+            for p in existing_proposals
+            if (p.title or "").strip()
+        }
+        existing_snippets = {
+            re.sub(r"\s+", " ", (p.code_snippet or "").strip().lower())
+            for p in existing_proposals
+            if p.proposed_change_type == "code_patch" and (p.code_snippet or "").strip()
+        }
+
         # Elegir mejora inteligente según el cuello de botella actual de la civilización
         if civ.food < 45.0 and wr.food_yield_mult < 2.2:
             new_val = round(min(2.2, wr.food_yield_mult + 0.25), 2)
-            return {
-                "title": "Fertilidad mejorada en los campos de Alba",
-                "rationale": f"Tras leer {target_file}, detecté que nuestras reservas de comida ({civ.food:.0f}) son ajustadas; optimizar el rendimiento agrícola evitará hambrunas.",
-                "proposed_change_type": "world_rule",
-                "rule_patch": {"food_yield_mult": new_val},
-                "code_snippet": f"# Ajuste seguro en world_rules\nworld_rules.food_yield_mult = {new_val}",
-                "ai_source": "fallback",
-            }
-        if len(civ.deceased) > 0 or wr.sickness_chance_mult > 0.75:
+            if abs(new_val - wr.food_yield_mult) >= 0.01:
+                return {
+                    "title": "Fertilidad mejorada en los campos de Alba",
+                    "rationale": f"Tras leer {target_file}, detecté que nuestras reservas de comida ({civ.food:.0f}) son ajustadas; optimizar el rendimiento agrícola evitará hambrunas.",
+                    "proposed_change_type": "world_rule",
+                    "rule_patch": {"food_yield_mult": new_val},
+                    "code_snippet": f"# Ajuste seguro en world_rules\nworld_rules.food_yield_mult = {new_val}",
+                    "ai_source": "fallback",
+                }
+        if (len(civ.deceased) > 0 or wr.sickness_chance_mult > 0.75) and (
+            wr.heal_rate_mult < 2.2 or wr.sickness_chance_mult > 0.6
+        ):
             new_heal = round(min(2.2, wr.heal_rate_mult + 0.25), 2)
             new_sick = round(max(0.6, wr.sickness_chance_mult - 0.15), 2)
-            return {
-                "title": "Protocolo de salud y resistencia comunitaria",
-                "rationale": f"Al estudiar {target_file}, propongo fortalecer la recuperación médica y reducir la probabilidad de brotes para proteger la vida.",
-                "proposed_change_type": "world_rule",
-                "rule_patch": {"heal_rate_mult": new_heal, "sickness_chance_mult": new_sick},
-                "code_snippet": f"# Ajuste seguro en world_rules\nworld_rules.heal_rate_mult = {new_heal}\nworld_rules.sickness_chance_mult = {new_sick}",
-                "ai_source": "fallback",
-            }
+            patch: Dict[str, float] = {}
+            snippet_lines = ["# Ajuste seguro en world_rules"]
+            if abs(new_heal - wr.heal_rate_mult) >= 0.01:
+                patch["heal_rate_mult"] = new_heal
+                snippet_lines.append(f"world_rules.heal_rate_mult = {new_heal}")
+            if abs(new_sick - wr.sickness_chance_mult) >= 0.01:
+                patch["sickness_chance_mult"] = new_sick
+                snippet_lines.append(f"world_rules.sickness_chance_mult = {new_sick}")
+            if patch:
+                return {
+                    "title": "Protocolo de salud y resistencia comunitaria",
+                    "rationale": f"Al estudiar {target_file}, propongo fortalecer la recuperación médica y reducir la probabilidad de brotes para proteger la vida.",
+                    "proposed_change_type": "world_rule",
+                    "rule_patch": patch,
+                    "code_snippet": "\n".join(snippet_lines),
+                    "ai_source": "fallback",
+                }
         if civ.science < 60.0 and wr.science_rate_mult < 2.2:
             new_sci = round(min(2.2, wr.science_rate_mult + 0.25), 2)
-            return {
-                "title": "Método científico acelerado en la Biblioteca",
-                "rationale": f"Inspeccionando {target_file}, veo que podemos organizar mejor el estudio para acelerar nuevos descubrimientos.",
-                "proposed_change_type": "world_rule",
-                "rule_patch": {"science_rate_mult": new_sci},
-                "code_snippet": f"# Ajuste seguro en world_rules\nworld_rules.science_rate_mult = {new_sci}",
-                "ai_source": "fallback",
-            }
+            if abs(new_sci - wr.science_rate_mult) >= 0.01:
+                return {
+                    "title": "Método científico acelerado en la Biblioteca",
+                    "rationale": f"Inspeccionando {target_file}, veo que podemos organizar mejor el estudio para acelerar nuevos descubrimientos.",
+                    "proposed_change_type": "world_rule",
+                    "rule_patch": {"science_rate_mult": new_sci},
+                    "code_snippet": f"# Ajuste seguro en world_rules\nworld_rules.science_rate_mult = {new_sci}",
+                    "ai_source": "fallback",
+                }
         if wr.build_speed_mult < 2.2:
             new_bld = round(min(2.2, wr.build_speed_mult + 0.25), 2)
+            if abs(new_bld - wr.build_speed_mult) >= 0.01:
+                return {
+                    "title": "Técnicas modulares de construcción",
+                    "rationale": f"Tras analizar {target_file}, propongo mejorar la eficiencia constructiva para completar obras con menos desgaste.",
+                    "proposed_change_type": "world_rule",
+                    "rule_patch": {"build_speed_mult": new_bld},
+                    "code_snippet": f"# Ajuste seguro en world_rules\nworld_rules.build_speed_mult = {new_bld}",
+                    "ai_source": "fallback",
+                }
+
+        # Catálogo acotado de sugerencias de código (sin repetir las ya propuestas)
+        code_patch_catalog = [
+            {
+                "file": "frontend/renderer.js",
+                "title": "Optimización visual de indicadores del terrario",
+                "rationale": f"Sugiero una pequeña mejora de claridad en {target_file} para destacar el progreso de nuestra civilización.",
+                "code_snippet": "# Sugerencia para revisión humana:\n# Mostrar un aura dorada breve cuando se completa un descubrimiento.",
+            },
+            {
+                "file": "backend/simulation.py",
+                "title": "Crónica resumida de hitos de la civilización",
+                "rationale": f"Al revisar {target_file}, propongo agrupar eventos menores del día para dar más visibilidad a los grandes logros.",
+                "code_snippet": "# Sugerencia para revisión humana:\n# Registrar un resumen diario con nacimientos, obras completadas y descubrimientos.",
+            },
+            {
+                "file": "backend/models.py",
+                "title": "Metadatos de legado familiar en habitantes",
+                "rationale": f"Tras estudiar {target_file}, sería valioso conservar el linaje y oficio heredado en el perfil de cada habitante.",
+                "code_snippet": "# Sugerencia para revisión humana:\n# Añadir campo opcional `legacy_note: str = ''` en Being para registrar su legado.",
+            },
+        ]
+
+        # Preferir una sugerencia acorde al archivo inspeccionado; nunca repetir existentes
+        ordered_candidates = [c for c in code_patch_catalog if c["file"] == target_file] + [
+            c for c in code_patch_catalog if c["file"] != target_file
+        ]
+        for cand in ordered_candidates:
+            norm_title = re.sub(r"\s+", " ", cand["title"].strip().lower())
+            norm_snip = re.sub(r"\s+", " ", cand["code_snippet"].strip().lower())
+            if norm_title in existing_titles or norm_snip in existing_snippets:
+                continue
             return {
-                "title": "Técnicas modulares de construcción",
-                "rationale": f"Tras analizar {target_file}, propongo mejorar la eficiencia constructiva para completar obras con menos desgaste.",
-                "proposed_change_type": "world_rule",
-                "rule_patch": {"build_speed_mult": new_bld},
-                "code_snippet": f"# Ajuste seguro en world_rules\nworld_rules.build_speed_mult = {new_bld}",
+                "title": cand["title"],
+                "rationale": cand["rationale"],
+                "proposed_change_type": "code_patch",
+                "rule_patch": {},
+                "code_snippet": cand["code_snippet"],
                 "ai_source": "fallback",
             }
-        return {
-            "title": "Optimización visual de indicadores del terrario",
-            "rationale": f"Sugiero una pequeña mejora de claridad en {target_file} para destacar el progreso de nuestra civilización.",
-            "proposed_change_type": "code_patch",
-            "rule_patch": {},
-            "code_snippet": "# Sugerencia para revisión humana:\n# Mostrar un aura dorada breve cuando se completa un descubrimiento.",
-            "ai_source": "fallback",
-        }
+
+        return None
 
     # ------------------------------------------------------------------
     # 6. Guardián IA: Revisor de Seguridad y Corrección
@@ -1219,7 +1557,8 @@ class AIClient:
             "- Debe definir exactamente `def on_tick(api, sim_hours):` en el nivel superior.\n"
             "- PROHIBIDO usar `import`, `while`, `eval`, `exec`, `open`, atributos `__dunder__`.\n"
             "- Métodos disponibles en `api`: `s = api.get_stats()` (claves: day, hour, weather, food, materials, science, population, sick_count, era, zones_count), "
-            "`api.add_food(x)`, `api.add_materials(x)`, `api.add_science(x)`, `api.heal_all(x)`, `api.boost_mood(x)`, `api.announce(texto)`.\n"
+            "`api.add_food(x)`, `api.add_materials(x)`, `api.add_science(x)`, `api.heal_all(x)`, `api.boost_mood(x)`, "
+            "`api.boost_knowledge(x)`, `api.boost_energy(x)`, `api.advance_building(x)`, `api.plant_crop()`, `api.announce(texto)`.\n"
             "Devuelve EXCLUSIVAMENTE JSON válido en español:\n"
             '{"name":"nombre corto del plugin (máx 45 chars)","description":"qué hace (máx 140 chars)","code":"código Python completo con saltos de línea \\n"}'
         )
@@ -1305,6 +1644,38 @@ class AIClient:
                     "        api.add_materials(1.5)\n"
                 ),
             },
+            {
+                "name": "Cuadrilla de Obra Autónoma",
+                "description": "Acelera automáticamente la construcción activa cuando hay materiales disponibles.",
+                "code": (
+                    "def on_tick(api, sim_hours):\n"
+                    "    s = api.get_stats()\n"
+                    "    if s['materials'] >= 15:\n"
+                    "        api.advance_building(1.8)\n"
+                ),
+            },
+            {
+                "name": "Círculo de Mentores de Alba",
+                "description": "Comparte sabiduría cada tarde elevando el conocimiento colectivo y la ciencia.",
+                "code": (
+                    "def on_tick(api, sim_hours):\n"
+                    "    s = api.get_stats()\n"
+                    "    if 14 <= s['hour'] <= 20:\n"
+                    "        api.boost_knowledge(1.0)\n"
+                    "        api.add_science(0.9)\n"
+                ),
+            },
+            {
+                "name": "Siembra Estacional Inteligente",
+                "description": "Planta nuevos cultivos automáticamente en días soleados o de lluvia suave.",
+                "code": (
+                    "def on_tick(api, sim_hours):\n"
+                    "    s = api.get_stats()\n"
+                    "    if s['weather'] in ('sunny', 'rain', 'abundance') and s['food'] < 120:\n"
+                    "        api.plant_crop()\n"
+                    "        api.add_food(1.2)\n"
+                ),
+            },
         ]
         unused = [t for t in templates if t["name"].lower() not in existing_names]
         pick = unused[0] if unused else random.choice(templates)
@@ -1369,3 +1740,335 @@ class AIClient:
             ),
             "ai_source": "fallback",
         }
+
+    # ------------------------------------------------------------------
+    # 8. Autonomía Avanzada de Civilización: Obras infinitas, Consejo, Leyes, Ciencia y Fronteras
+    # ------------------------------------------------------------------
+    async def propose_next_building(
+        self,
+        civ: CivilizationState,
+        builder: Optional[Being] = None,
+    ) -> Dict[str, str]:
+        """Diseña autónomamente la próxima obra pública para que la construcción nunca se detenga."""
+        existing_names = {b.name.lower() for b in civ.buildings}
+        valid_kinds = {
+            "granary", "infirmary", "school", "houses", "monument", "farm_plot",
+            "windmill", "aqueduct", "workshop", "theater", "observatory",
+            "clinic", "garden", "clocktower", "academy",
+        }
+        builder_name = builder.name if builder else civ.name
+
+        if self.provider != "fallback" and self.base_url:
+            system_prompt = (
+                "Eres el arquitecto jefe de una civilización 2D viva que evoluciona sin detenerse. "
+                "Propón UNA nueva obra o edificio que aún no exista y que ayude a la civilización en su etapa actual. "
+                "Tipos válidos para `kind`: windmill, aqueduct, workshop, theater, observatory, clinic, houses, garden, clocktower, academy, monument, granary.\n"
+                "Responde EXCLUSIVAMENTE JSON válido en español:\n"
+                '{"name":"Nombre corto y evocador (máx 36 chars)","kind":"uno de los tipos válidos","reason":"por qué lo construyen (máx 110 chars)"}'
+            )
+            user_prompt = (
+                f"Proponente: {builder_name}.\n"
+                f"Civilización: {self._civ_summary(civ)}\n"
+                f"Obras ya existentes (NO repetir): {', '.join(b.name for b in civ.buildings[-12:]) or 'ninguna'}.\n"
+                "Diseña el siguiente edificio para mantener la ciudad creciendo."
+            )
+            raw = await self._chat_completion(
+                [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
+                temperature=0.82,
+                max_tokens=160,
+            )
+            parsed = _extract_json_object(raw or "")
+            if parsed and parsed.get("name"):
+                name = _clip(parsed["name"], 38)
+                if name.lower() not in existing_names:
+                    kind = str(parsed.get("kind", "workshop")).strip().lower()
+                    if kind not in valid_kinds:
+                        kind = "workshop"
+                    return {
+                        "name": name,
+                        "kind": kind,
+                        "reason": _clip(parsed.get("reason") or "Nueva infraestructura para impulsar el progreso.", 120),
+                        "ai_source": f"{self.provider}:{self._effective_model()}",
+                    }
+
+        unused = [b for b in ADVANCED_BUILDING_CATALOG if b["name"].lower() not in existing_names]
+        if unused:
+            pick = unused[0]
+            return {
+                "name": pick["name"],
+                "kind": pick["kind"],
+                "reason": pick["desc"],
+                "ai_source": "fallback",
+            }
+        # Si ya construyeron todo el catálogo, generar fases avanzadas (II, III, ...)
+        tier = (len(civ.buildings) // max(1, len(ADVANCED_BUILDING_CATALOG))) + 1
+        pick = random.choice(ADVANCED_BUILDING_CATALOG)
+        return {
+            "name": f"{pick['name']} {tier}",
+            "kind": pick["kind"],
+            "reason": pick["desc"],
+            "ai_source": "fallback",
+        }
+
+    async def hold_council_session(
+        self,
+        leaders: List[Being],
+        civ: CivilizationState,
+        zones: List[Zone],
+    ) -> Dict[str, Any]:
+        """Asamblea autónoma donde los habitantes definen una nueva Meta Colectiva y opcionalmente una Ley."""
+        leader_names = ", ".join(f"{l.name} ({l.role})" for l in leaders[:4]) or "el pueblo"
+        existing_laws = {law.title.lower() for law in civ.laws}
+        existing_goals = {g.title.lower() for g in civ.completed_goals[-6:]}
+
+        valid_goal_kinds = {"build", "science", "food", "materials", "expand", "invention", "festival", "plugin"}
+        valid_law_effects = {"food_bonus", "science_bonus", "build_bonus", "mood_bonus", "health_bonus", "materials_bonus"}
+
+        if self.provider != "fallback" and self.base_url:
+            system_prompt = (
+                "Eres el Consejo Autónomo de ciudadanos de la civilización 2D 'Vida IA 2D'. "
+                "Los habitantes deliberan para elegir su próxima META COLECTIVA concreta y, si conviene, promulgar una nueva LEY o TRADICIÓN comunitaria.\n"
+                "Tipos válidos de meta (`goal_kind`): build, science, food, materials, expand, invention, festival, plugin.\n"
+                "Tipos válidos de efecto de ley (`law_effect`): food_bonus, science_bonus, build_bonus, mood_bonus, health_bonus, materials_bonus.\n"
+                "Devuelve EXCLUSIVAMENTE JSON válido en español:\n"
+                '{"goal_title":"Meta clara (máx 55 chars)","goal_description":"Plan de acción (máx 130 chars)","goal_kind":"build|science|food|materials|expand|invention|festival|plugin",'
+                '"enact_law":true|false,"law_title":"Nombre de ley o tradición (máx 48 chars)","law_description":"Beneficio comunitario (máx 120 chars)","law_effect":"food_bonus|science_bonus|build_bonus|mood_bonus|health_bonus|materials_bonus",'
+                '"decree":"Frase inspiradora anunciada en la plaza (máx 110 chars)"}'
+            )
+            user_prompt = (
+                f"Participantes del consejo: {leader_names}.\n"
+                f"Estado actual: {self._civ_summary(civ)} | Zonas: {len(zones)} | Inventos: {len(civ.inventions)} | Plugins: {len(civ.plugins)}.\n"
+                f"Metas recientes completadas: {', '.join(g.title for g in civ.completed_goals[-5:]) or 'ninguna'}.\n"
+                f"Leyes vigentes: {', '.join(l.title for l in civ.laws[-8:]) or 'ninguna'}.\n"
+                "Define una meta ambiciosa y realista que mantenga a la civilización en movimiento."
+            )
+            raw = await self._chat_completion(
+                [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
+                temperature=0.84,
+                max_tokens=260,
+            )
+            parsed = _extract_json_object(raw or "")
+            if parsed and parsed.get("goal_title"):
+                gkind = str(parsed.get("goal_kind", "build")).strip().lower()
+                if gkind not in valid_goal_kinds:
+                    gkind = "build"
+                enact = bool(parsed.get("enact_law", False)) and len(civ.laws) < 12
+                law_title = _clip(parsed.get("law_title") or "", 50)
+                if not law_title or law_title.lower() in existing_laws:
+                    enact = False
+                law_effect = str(parsed.get("law_effect", "mood_bonus")).strip().lower()
+                if law_effect not in valid_law_effects:
+                    law_effect = "mood_bonus"
+                return {
+                    "goal_title": _clip(parsed["goal_title"], 60),
+                    "goal_description": _clip(parsed.get("goal_description") or "Esfuerzo coordinado de toda la comunidad.", 140),
+                    "goal_kind": gkind,
+                    "enact_law": enact,
+                    "law_title": law_title,
+                    "law_description": _clip(parsed.get("law_description") or "Norma consensuada por los ciudadanos.", 130),
+                    "law_effect": law_effect,
+                    "decree": _clip(parsed.get("decree") or f"¡Unidos cumpliremos nuestra nueva meta en {civ.name}!", 120),
+                    "ai_source": f"{self.provider}:{self._effective_model()}",
+                }
+
+        # Fallback inteligente basado en las necesidades reales actuales
+        open_bld = next((b for b in civ.buildings if not b.completed), None)
+        goal_candidates: List[Dict[str, str]] = []
+        if civ.food < 65:
+            goal_candidates.append({
+                "title": "Asegurar graneros abundantes",
+                "desc": "Ampliar la cosecha en los campos para que nadie pase hambre en la próxima estación.",
+                "kind": "food",
+            })
+        if open_bld:
+            goal_candidates.append({
+                "title": f"Completar {open_bld.name}",
+                "desc": f"Coordinar constructores y materiales para inaugurar {open_bld.name}.",
+                "kind": "build",
+            })
+        if civ.materials < 45:
+            goal_candidates.append({
+                "title": "Impulsar la producción de materiales",
+                "desc": "Forjar herramientas y reunir piedra y madera en el taller y las minas.",
+                "kind": "materials",
+            })
+        if len(zones) < 18:
+            goal_candidates.append({
+                "title": "Expedición a una nueva frontera",
+                "desc": "Explorar más allá del valle para fundar un nuevo distrito próspero.",
+                "kind": "expand",
+            })
+        goal_candidates.extend([
+            {
+                "title": "Salto científico en la Biblioteca",
+                "desc": "Reunir eruditos y mentores para desbloquear un nuevo descubrimiento.",
+                "kind": "science",
+            },
+            {
+                "title": "Crear un nuevo invento práctico",
+                "desc": "Investigar conocimiento del mundo exterior y aplicarlo en la ciudad.",
+                "kind": "invention",
+            },
+            {
+                "title": "Celebrar el Festival de la Unión",
+                "desc": "Reunir a todos con música, historias y alegría para fortalecer los vínculos.",
+                "kind": "festival",
+            },
+            {
+                "title": "Escribir un nuevo sistema autónomo",
+                "desc": "Programar un plugin seguro del mundo para automatizar el bienestar ciudadano.",
+                "kind": "plugin",
+            },
+        ])
+        fresh_goals = [g for g in goal_candidates if g["title"].lower() not in existing_goals]
+        chosen_goal = fresh_goals[0] if fresh_goals else random.choice(goal_candidates)
+
+        law_catalog = [
+            ("Turno Solidario de Cosecha", "Todos cooperan en los campos cuando llega la siembra (+18% comida).", "food_bonus"),
+            ("Carta del Saber Abierto", "El conocimiento se comparte libremente en bibliotecas y observatorios (+18% ciencia).", "science_bonus"),
+            ("Gremio de Constructores Unidos", "Estandariza herramientas y planos para levantar obras más rápido (+20% obra).", "build_bonus"),
+            ("Noche de Música y Relatos", "Tradición cultural que eleva el ánimo y los vínculos comunitarios (+ánimo).", "mood_bonus"),
+            ("Pacto de Salud Comunitaria", "Cuidado mutuo con hierbas y clínicas para sanar más rápido (+salud).", "health_bonus"),
+            ("Cooperativa de Artesanos", "Optimiza talleres y forjas para multiplicar los materiales (+18% materiales).", "materials_bonus"),
+            ("Escuela de Mentores", "Los sabios guían a los jóvenes en oficios y ciencia (+18% ciencia).", "science_bonus"),
+            ("Reserva Estratégica de Invierno", "Mejora la conservación de alimentos durante todo el año (+18% comida).", "food_bonus"),
+        ]
+        unused_laws = [l for l in law_catalog if l[0].lower() not in existing_laws]
+        enact_law = bool(unused_laws) and (len(civ.laws) < 2 or random.random() < 0.55)
+        law_title, law_desc, law_effect = unused_laws[0] if unused_laws else ("", "", "mood_bonus")
+
+        return {
+            "goal_title": chosen_goal["title"],
+            "goal_description": chosen_goal["desc"],
+            "goal_kind": chosen_goal["kind"],
+            "enact_law": enact_law,
+            "law_title": law_title,
+            "law_description": law_desc,
+            "law_effect": law_effect,
+            "decree": f"¡El Consejo de {civ.name} acuerda: {chosen_goal['title']}!",
+            "ai_source": "fallback",
+        }
+
+    async def invent_scientific_breakthrough(
+        self,
+        scholar: Optional[Being],
+        civ: CivilizationState,
+    ) -> str:
+        """Genera descubrimientos científicos infinitos más allá de los hitos iniciales."""
+        existing = {d.lower() for d in civ.discoveries}
+        if self.provider != "fallback" and self.base_url:
+            system_prompt = (
+                "Eres un científico de la civilización 2D 'Vida IA 2D'. "
+                "Nombra UN nuevo gran descubrimiento científico o cultural que aún no exista. "
+                'Responde SOLO JSON: {"discovery":"Nombre breve y memorable (máx 42 chars)"}'
+            )
+            user_prompt = (
+                f"Erudito: {scholar.name if scholar else civ.name} | Era: {civ.era} | Ciencia: {civ.science:.0f}\n"
+                f"Ya descubiertos: {', '.join(civ.discoveries[-12:])}"
+            )
+            raw = await self._chat_completion(
+                [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
+                temperature=0.85,
+                max_tokens=80,
+            )
+            parsed = _extract_json_object(raw or "")
+            if parsed and parsed.get("discovery"):
+                cand = _clip(parsed["discovery"], 46)
+                if cand and cand.lower() not in existing:
+                    return cand
+
+        advanced_pool = [
+            "Óptica y lentes de precisión",
+            "Energía solar térmica",
+            "Arquitectura antisísmica",
+            "Botánica genética natural",
+            "Acústica y armonía sinfónica",
+            "Hidroponía comunitaria",
+            "Relojería mecánica de precisión",
+            "Telegrafía luminosa",
+            "Bioarquitectura sostenible",
+            "Matemática de redes vivas",
+            "Sismología y clima predictivo",
+            "Autómatas de taller",
+        ]
+        for item in advanced_pool:
+            if item.lower() not in existing:
+                return item
+        return f"Teoría Unificada de {civ.name} #{len(civ.discoveries) + 1}"
+
+    async def generate_research_topic(self, being: Being, civ: CivilizationState) -> str:
+        """Elige o genera un tema nuevo de investigación web adaptado a la era actual."""
+        already = {inv.research_topic.lower() for inv in civ.inventions}
+        if self.provider != "fallback" and self.base_url:
+            system_prompt = (
+                "Sugiere UN tema real, concreto y fascinante (2 a 5 palabras en español) para investigar en internet "
+                "y aplicar en una civilización en crecimiento. "
+                'Responde SOLO JSON: {"topic":"tema concreto"}'
+            )
+            user_prompt = (
+                f"Investigador: {being.name} ({being.role}, ambición: {being.circumstances.ambition}).\n"
+                f"Era: {civ.era} | Estación: {civ.season} | Temas ya investigados: {', '.join(list(already)[:10]) or 'ninguno'}."
+            )
+            raw = await self._chat_completion(
+                [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
+                temperature=0.88,
+                max_tokens=60,
+            )
+            parsed = _extract_json_object(raw or "")
+            if parsed and parsed.get("topic"):
+                topic = _clip(parsed["topic"], 60)
+                if topic and topic.lower() not in already:
+                    return topic
+
+        from .research import RESEARCH_TOPIC_POOL
+
+        fresh = [t for t in RESEARCH_TOPIC_POOL if t.lower() not in already]
+        return random.choice(fresh) if fresh else random.choice(RESEARCH_TOPIC_POOL)
+
+    async def name_frontier_zone(
+        self,
+        founder: Optional[Being],
+        civ: CivilizationState,
+        existing_zones: List[Zone],
+    ) -> Optional[Dict[str, str]]:
+        """Crea un nombre y tipo nuevo para una zona fronteriza cuando se agota el catálogo base."""
+        existing_names = {z.name.lower() for z in existing_zones}
+        valid_types = {"knowledge", "work", "farm", "nature", "rest", "social", "food"}
+        palette = {
+            "knowledge": "#5865a8",
+            "work": "#b86b4b",
+            "farm": "#6da34d",
+            "nature": "#45889e",
+            "rest": "#a47551",
+            "social": "#c99b5b",
+            "food": "#b5655b",
+        }
+        if self.provider != "fallback" and self.base_url:
+            system_prompt = (
+                "Nombra una nueva zona o distrito fronterizo para una civilización 2D en expansión. "
+                "Tipos válidos: knowledge, work, farm, nature, rest, social, food. "
+                'Responde SOLO JSON: {"name":"Nombre breve (máx 28 chars)","type":"uno de los tipos","description":"descripción breve (máx 110 chars)"}'
+            )
+            user_prompt = (
+                f"Fundador: {founder.name if founder else civ.name} | Era: {civ.era}\n"
+                f"Zonas existentes: {', '.join(z.name for z in existing_zones)}."
+            )
+            raw = await self._chat_completion(
+                [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
+                temperature=0.85,
+                max_tokens=140,
+            )
+            parsed = _extract_json_object(raw or "")
+            if parsed and parsed.get("name"):
+                name = _clip(parsed["name"], 30)
+                if name.lower() not in existing_names:
+                    ztype = str(parsed.get("type", "social")).strip().lower()
+                    if ztype not in valid_types:
+                        ztype = "social"
+                    return {
+                        "name": name,
+                        "type": ztype,
+                        "color": palette.get(ztype, "#5c7fa3"),
+                        "description": _clip(parsed.get("description") or f"Distrito fundado por {founder.name if founder else civ.name}.", 120),
+                    }
+        return None

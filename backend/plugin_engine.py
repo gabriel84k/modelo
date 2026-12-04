@@ -149,6 +149,32 @@ class WorldPluginAPI:
             if b.alive:
                 b.needs.mood = round(max(0.0, min(100.0, b.needs.mood + delta)), 1)
 
+    def boost_knowledge(self, amount: float) -> None:
+        delta = max(0.0, min(3.0, float(amount)))
+        for b in self._sim.beings.values():
+            if b.alive:
+                b.needs.knowledge = round(min(100.0, b.needs.knowledge + delta), 1)
+
+    def boost_energy(self, amount: float) -> None:
+        delta = max(0.0, min(4.0, float(amount)))
+        for b in self._sim.beings.values():
+            if b.alive:
+                b.needs.energy = round(min(100.0, b.needs.energy + delta), 1)
+
+    def advance_building(self, amount: float) -> None:
+        delta = max(0.0, min(3.5, float(amount)))
+        active = self._sim._active_building()
+        if active and self._sim.civilization.materials >= 1.0:
+            self._sim.civilization.materials = round(max(0.0, self._sim.civilization.materials - 0.5), 2)
+            active.progress = round(min(100.0, active.progress + delta), 1)
+            if active.progress >= 100.0 and not active.completed:
+                self._sim._complete_building(active, f"Plugin {self._plugin.name}", None)
+
+    def plant_crop(self) -> None:
+        civ = self._sim.civilization
+        if civ.crops_planted < 60:
+            civ.crops_planted = min(60, civ.crops_planted + 1)
+
     def announce(self, text: str) -> None:
         last_ts = self._last_announce_map.get(self._plugin.id, 0.0)
         if (self._now - last_ts) < 45.0:

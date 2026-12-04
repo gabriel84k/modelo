@@ -99,6 +99,7 @@
     <div class="civ-hud" id="civ-hud">
       <div class="civ-hud-left">
         <span class="civ-era-badge" id="civ-era-badge">🏛️ Alba · Asentamiento</span>
+        <span class="civ-season-badge" id="civ-season-badge" title="Estación actual">🌸 Primavera</span>
         <div class="civ-stats">
           <span class="civ-stat" title="Comida almacenada">🌾 <strong id="civ-food">0</strong></span>
           <span class="civ-stat" title="Materiales de construcción">🪵 <strong id="civ-materials">0</strong></span>
@@ -107,6 +108,7 @@
           <span class="civ-stat" title="Habitantes vivos">👥 <strong id="civ-alive">0</strong></span>
           <span class="civ-stat civ-stat-muted" title="Habitantes fallecidos">🪦 <strong id="civ-deceased">0</strong></span>
         </div>
+        <span class="civ-goal-pill hidden" id="civ-goal-pill" title="Meta colectiva activa del Consejo Autónomo"></span>
       </div>
       <div class="civ-hud-actions">
         <button type="button" id="btn-expand-map" class="btn btn-secondary btn-sm" title="Fundar una nueva zona fronteriza y expandir el mapa">
@@ -218,6 +220,7 @@
               <span id="inspector-thinking" class="thinking-pill hidden">Pensando...</span>
             </div>
             <p id="inspector-thought" class="thought-text">«...»</p>
+            <div id="inspector-goal" class="being-goal-line hidden"></div>
           </div>
 
           <!-- Being Special Actions (alive only) -->
@@ -490,6 +493,7 @@
 
         <div class="civ-tabs" role="tablist">
           <button type="button" class="civ-tab-btn active" data-civ-tab="buildings">🏗️ Edificios</button>
+          <button type="button" class="civ-tab-btn" data-civ-tab="council">⚖️ Consejo</button>
           <button type="button" class="civ-tab-btn" data-civ-tab="discoveries">📜 Saberes</button>
           <button type="button" class="civ-tab-btn" data-civ-tab="inventions">💡 Inventos</button>
           <button type="button" class="civ-tab-btn" data-civ-tab="universe">🧬 Código del Mundo</button>
@@ -498,6 +502,28 @@
 
         <div id="civ-panel-buildings" class="civ-panel active">
           <div id="civ-buildings-list" class="civ-list"></div>
+        </div>
+        <div id="civ-panel-council" class="civ-panel">
+          <div class="council-header-bar">
+            <div>
+              <strong>🏛️ Consejo Autónomo</strong>
+              <span id="civ-autonomy-meta" class="modal-sub" style="display:block">Autonomía Nv.1 · 0 sesiones</span>
+            </div>
+            <button type="button" id="btn-convene-council" class="btn btn-secondary btn-xs">
+              ⚖️ Convocar Consejo
+            </button>
+          </div>
+          <div id="civ-active-goal-card" class="civ-list" style="margin-bottom:10px"></div>
+          <div class="universe-section-title">
+            <span>⚖️ Leyes y Tradiciones Autónomas</span>
+            <span id="civ-laws-count" class="journal-count">0</span>
+          </div>
+          <div id="civ-laws-list" class="civ-list universe-sublist"></div>
+          <div class="universe-section-title" style="margin-top:12px">
+            <span>🏆 Metas Colectivas Cumplidas</span>
+            <span id="civ-goals-done-count" class="journal-count">0</span>
+          </div>
+          <div id="civ-completed-goals-list" class="civ-list universe-sublist"></div>
         </div>
         <div id="civ-panel-discoveries" class="civ-panel">
           <div id="civ-discoveries-list" class="civ-discoveries-grid"></div>

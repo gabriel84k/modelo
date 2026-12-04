@@ -1097,17 +1097,106 @@ export class WorldRenderer {
           ctx.beginPath();
           ctx.arc(0, -26, 3.5, 0, Math.PI * 2);
           ctx.fill();
-        } else if (kind === "farm_plot") {
-          ctx.fillStyle = "#7c5032";
+        } else if (kind === "farm_plot" || kind === "garden") {
+          ctx.fillStyle = kind === "garden" ? "#0ea5e9" : "#7c5032";
           roundRectPath(ctx, -24, -14, 48, 28, 6);
           ctx.fill();
-          ctx.fillStyle = "#4ade80";
+          ctx.fillStyle = kind === "garden" ? "#86efac" : "#4ade80";
           for (let i = -16; i <= 16; i += 8) {
             ctx.beginPath();
             ctx.arc(i, -4, 3.5, 0, Math.PI * 2);
             ctx.arc(i, 5, 3.5, 0, Math.PI * 2);
             ctx.fill();
           }
+        } else if (kind === "windmill") {
+          // Stone tower + animated rotating blades
+          ctx.fillStyle = "#e2e8f0";
+          ctx.beginPath();
+          ctx.moveTo(-12, 16);
+          ctx.lineTo(-7, -16);
+          ctx.lineTo(7, -16);
+          ctx.lineTo(12, 16);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = "#b45309";
+          ctx.beginPath();
+          ctx.arc(0, -16, 8, Math.PI, 0);
+          ctx.fill();
+          ctx.save();
+          ctx.translate(0, -13);
+          ctx.rotate(this.time * 1.6);
+          ctx.strokeStyle = "#fde68a";
+          ctx.lineWidth = 2.6;
+          for (let i = 0; i < 4; i++) {
+            ctx.rotate(Math.PI / 2);
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.lineTo(0, -18);
+            ctx.stroke();
+          }
+          ctx.restore();
+        } else if (kind === "aqueduct") {
+          ctx.fillStyle = "#cbd5e1";
+          roundRectPath(ctx, -26, -12, 52, 24, 4);
+          ctx.fill();
+          ctx.fillStyle = "#38bdf8";
+          ctx.fillRect(-24, -10, 48, 6);
+          ctx.fillStyle = "#475569";
+          for (let i = -16; i <= 16; i += 16) {
+            ctx.beginPath();
+            ctx.arc(i, 10, 6, Math.PI, 0);
+            ctx.fill();
+          }
+        } else if (kind === "observatory" || kind === "academy") {
+          ctx.fillStyle = "#e2e8f0";
+          ctx.beginPath();
+          ctx.arc(0, -2, 20, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = kind === "observatory" ? "#4338ca" : "#0284c7";
+          ctx.beginPath();
+          ctx.arc(0, -4, 13, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#fde047";
+          ctx.beginPath();
+          ctx.arc(0, -4, 4, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (kind === "theater") {
+          ctx.strokeStyle = "#f59e0b";
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.arc(0, 2, 19, Math.PI * 0.1, Math.PI * 0.9);
+          ctx.stroke();
+          ctx.fillStyle = "#be123c";
+          roundRectPath(ctx, -14, -14, 28, 12, 4);
+          ctx.fill();
+        } else if (kind === "workshop") {
+          this._drawCottage(ctx, -22, -18, 44, 34, "#475569", nightFactor);
+          ctx.fillStyle = "#f97316";
+          ctx.beginPath();
+          ctx.arc(18, 4, 5, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (kind === "clinic") {
+          ctx.fillStyle = "#f8fafc";
+          roundRectPath(ctx, -24, -18, 48, 36, 6);
+          ctx.fill();
+          ctx.fillStyle = "#0ea5e9";
+          roundRectPath(ctx, -26, -20, 52, 16, 6);
+          ctx.fill();
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(-2.5, -17, 5, 10);
+          ctx.fillRect(-5, -14.5, 10, 5);
+        } else if (kind === "clocktower") {
+          ctx.fillStyle = "#cbd5e1";
+          roundRectPath(ctx, -11, -24, 22, 40, 3);
+          ctx.fill();
+          ctx.fillStyle = "#1e293b";
+          ctx.beginPath();
+          ctx.arc(0, -12, 6.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#fde047";
+          ctx.beginPath();
+          ctx.arc(0, -12, 4.5, 0, Math.PI * 2);
+          ctx.fill();
         } else {
           // houses / generic cozy building
           this._drawCottage(ctx, -22, -18, 44, 34, "#0f766e", nightFactor);
@@ -1444,7 +1533,7 @@ export class WorldRenderer {
       ctx.fillRect(6.5, sy + 1, 7, 2);
     }
 
-    // AI Thinking indicator (pulsing dots above head)
+    // AI Thinking indicator (pulsing dots above head) or live activity badge
     if (being.ai_thinking) {
       const ty = -37 - bob;
       ctx.fillStyle = "rgba(15, 23, 42, 0.8)";
@@ -1456,6 +1545,24 @@ export class WorldRenderer {
         ctx.beginPath();
         ctx.arc(-5 + i * 5, ty - 0.5, 1.8, 0, Math.PI * 2);
         ctx.fill();
+      }
+    } else if (!being.is_sick) {
+      const ACT_BADGE = {
+        build: "🔨",
+        craft: "⚒️",
+        study: "📚",
+        teach: "🎓",
+        farm: "🌾",
+        celebrate: "🎵",
+        govern: "⚖️",
+      };
+      const badge = ACT_BADGE[being.current_action];
+      if (badge) {
+        const floatY = -36 - bob + Math.sin(this.time * 3.5 + x) * 1.4;
+        ctx.font = "10.5px Inter, system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(badge, 12, floatY);
       }
     }
 

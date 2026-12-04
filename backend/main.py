@@ -155,6 +155,11 @@ async def update_civilization_settings(req: CivSettingsRequest) -> CivilizationS
     )
 
 
+@app.post("/api/civilization/council")
+async def convene_council_now() -> Dict[str, Any]:
+    return await simulation.convene_autonomous_council()
+
+
 @app.post("/api/beings/{being_id}/research")
 async def research_for_being(being_id: str, req: ResearchRequest = ResearchRequest()) -> Dict[str, Any]:
     try:

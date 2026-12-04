@@ -101,6 +101,8 @@ const els = {
 
   // Civilization HUD & Modal
   civEraBadge: $("civ-era-badge"),
+  civSeasonBadge: $("civ-season-badge"),
+  civGoalPill: $("civ-goal-pill"),
   civFood: $("civ-food"),
   civMaterials: $("civ-materials"),
   civScience: $("civ-science"),
@@ -122,11 +124,19 @@ const els = {
   civModalCrops: $("civ-modal-crops"),
   civTabBtns: Array.from(document.querySelectorAll(".civ-tab-btn")),
   civPanelBuildings: $("civ-panel-buildings"),
+  civPanelCouncil: $("civ-panel-council"),
   civPanelDiscoveries: $("civ-panel-discoveries"),
   civPanelInventions: $("civ-panel-inventions"),
   civPanelUniverse: $("civ-panel-universe"),
   civPanelMemorial: $("civ-panel-memorial"),
   civBuildingsList: $("civ-buildings-list"),
+  civAutonomyMeta: $("civ-autonomy-meta"),
+  btnConveneCouncil: $("btn-convene-council"),
+  civActiveGoalCard: $("civ-active-goal-card"),
+  civLawsCount: $("civ-laws-count"),
+  civLawsList: $("civ-laws-list"),
+  civGoalsDoneCount: $("civ-goals-done-count"),
+  civCompletedGoalsList: $("civ-completed-goals-list"),
   civDiscoveriesList: $("civ-discoveries-list"),
   civInventionsList: $("civ-inventions-list"),
   civPluginsCount: $("civ-plugins-count"),
@@ -160,6 +170,7 @@ const els = {
   btnBeingCreatePlugin: $("btn-being-create-plugin"),
   inspectorThinking: $("inspector-thinking"),
   inspectorThought: $("inspector-thought"),
+  inspectorGoal: $("inspector-goal"),
   circOrigin: $("circ-origin"),
   circBirthplace: $("circ-birthplace"),
   circAmbition: $("circ-ambition"),
@@ -404,12 +415,29 @@ const BUILDING_ICONS = {
   houses: "🏠",
   monument: "🗿",
   farm_plot: "🌱",
+  windmill: "🌬️",
+  aqueduct: "🌊",
+  workshop: "⚒️",
+  theater: "🎭",
+  observatory: "🔭",
+  clinic: "🩺",
+  garden: "🌿",
+  clocktower: "🕰️",
+  academy: "🎓",
+};
+
+const SEASON_ICONS = {
+  Primavera: "🌸",
+  Verano: "☀️",
+  Otoño: "🍂",
+  Invierno: "❄️",
 };
 
 function renderCivilizationHud(civ, aliveCount, beings) {
   const c = civ || {};
   const civName = c.name || "Alba";
   const era = c.era || "Asentamiento";
+  const season = c.season || "Primavera";
   const food = Math.round(c.food ?? 0);
   const materials = Math.round(c.materials ?? 0);
   const science = Math.round(c.science ?? 0);
@@ -419,6 +447,19 @@ function renderCivilizationHud(civ, aliveCount, beings) {
   const buildings = c.buildings || [];
 
   els.civEraBadge.textContent = `🏛️ ${civName} · ${era}`;
+  if (els.civSeasonBadge) {
+    els.civSeasonBadge.textContent = `${SEASON_ICONS[season] || "🍃"} ${season}`;
+  }
+  if (els.civGoalPill) {
+    const goal = c.active_goal;
+    if (goal && !goal.completed) {
+      const pct = Math.max(0, Math.min(100, Math.round(goal.progress ?? 0)));
+      els.civGoalPill.textContent = `🎯 ${goal.title} (${pct}%)`;
+      els.civGoalPill.classList.remove("hidden");
+    } else {
+      els.civGoalPill.classList.add("hidden");
+    }
+  }
   els.civFood.textContent = String(food);
   els.civMaterials.textContent = String(materials);
   els.civScience.textContent = String(science);
@@ -438,7 +479,76 @@ function renderCivilizationModal(civ) {
   const civName = c.name || "Alba";
   const era = c.era || "Asentamiento";
   els.modalCivTitle.textContent = `🏛️ Civilización ${civName}`;
-  els.modalCivSubtitle.textContent = `Era actual: ${era}`;
+  els.modalCivSubtitle.textContent = `Era: ${era} · Estación: ${c.season || "Primavera"} · Autonomía Nv.${c.autonomy_level ?? 1}`;
+
+  // Council tab: active goal, enacted laws, completed goals
+  if (els.civAutonomyMeta) {
+    els.civAutonomyMeta.textContent = `Autonomía Nv.${c.autonomy_level ?? 1} · ${c.council_count ?? 0} sesiones celebradas`;
+  }
+  if (els.civActiveGoalCard) {
+    const g = c.active_goal;
+    if (!g) {
+      els.civActiveGoalCard.innerHTML = `<div class="empty-hint">El Consejo Autónomo deliberará pronto sobre la próxima meta colectiva.</div>`;
+    } else {
+      const pct = Math.max(0, Math.min(100, Math.round(g.progress ?? 0)));
+      els.civActiveGoalCard.innerHTML = `
+        <div class="civ-item-card">
+          <div class="civ-item-top">
+            <span>🎯 ${escapeHtml(g.title)}</span>
+            <span class="civ-status-pill ${g.completed ? "done" : "wip"}">${g.completed ? "Cumplida" : `En curso · ${pct}%`}</span>
+          </div>
+          <div class="civ-item-sub">Propuesta por <strong>${escapeHtml(g.proposed_by || civName)}</strong> · ${escapeHtml(g.created_at || "")}</div>
+          <div style="font-size:12px;color:#e2e8f0;line-height:1.4;margin-bottom:6px">${escapeHtml(g.description || "")}</div>
+          <div class="need-track">
+            <div class="need-fill ${g.completed ? "high" : "mid"}" style="width:${pct}%"></div>
+          </div>
+        </div>
+      `;
+    }
+  }
+  const laws = c.laws || [];
+  if (els.civLawsCount) els.civLawsCount.textContent = String(laws.length);
+  if (els.civLawsList) {
+    if (!laws.length) {
+      els.civLawsList.innerHTML = `<div class="empty-hint">Aún no se han promulgado leyes comunitarias. El Consejo las crea automáticamente.</div>`;
+    } else {
+      els.civLawsList.innerHTML = laws
+        .map(
+          (law) => `
+          <div class="civ-item-card">
+            <div class="civ-item-top">
+              <span>⚖️ ${escapeHtml(law.title)}</span>
+              <span class="relation-score">${escapeHtml(law.enacted_at || "")}</span>
+            </div>
+            <div class="civ-item-sub">Autor: <strong>${escapeHtml(law.author || "Consejo")}</strong></div>
+            <div style="font-size:12px;color:#e2e8f0;line-height:1.4">${escapeHtml(law.description || "")}</div>
+          </div>
+        `
+        )
+        .join("");
+    }
+  }
+  const doneGoals = c.completed_goals || [];
+  if (els.civGoalsDoneCount) els.civGoalsDoneCount.textContent = String(doneGoals.length);
+  if (els.civCompletedGoalsList) {
+    if (!doneGoals.length) {
+      els.civCompletedGoalsList.innerHTML = `<div class="empty-hint">Las metas colectivas completadas aparecerán aquí como hitos históricos.</div>`;
+    } else {
+      els.civCompletedGoalsList.innerHTML = doneGoals
+        .map(
+          (g) => `
+          <div class="civ-item-card">
+            <div class="civ-item-top">
+              <span>🏆 ${escapeHtml(g.title)}</span>
+              <span class="relation-score">${escapeHtml(g.completed_at || "")}</span>
+            </div>
+            <div style="font-size:12px;color:#cbd5e1;line-height:1.4">${escapeHtml(g.description || "")}</div>
+          </div>
+        `
+        )
+        .join("");
+    }
+  }
 
   els.civModalFood.textContent = String(Math.round(c.food ?? 0));
   els.civModalMaterials.textContent = String(Math.round(c.materials ?? 0));
@@ -492,9 +602,10 @@ function renderCivilizationModal(civ) {
     els.civInventionsList.innerHTML = [...inventions]
       .reverse()
       .map((inv) => {
+        const sourceLabel = inv.source_name ? `🔗 ${escapeHtml(inv.source_name)}` : "🔗 Fuente";
         const linkHtml = inv.source_url
-          ? `<a class="invention-link" href="${escapeHtml(inv.source_url)}" target="_blank" rel="noopener noreferrer">🔗 Fuente</a>`
-          : "";
+          ? `<a class="invention-link" href="${escapeHtml(inv.source_url)}" target="_blank" rel="noopener noreferrer">${sourceLabel}</a>`
+          : (inv.source_name ? `<span class="invention-link">📚 ${escapeHtml(inv.source_name)}</span>` : "");
         return `
           <div class="civ-item-card">
             <div class="civ-item-top">
@@ -610,8 +721,7 @@ function renderCivilizationModal(civ) {
         rejected_by_user: { text: "Rechazado por Usuario", cls: "rejected" },
       };
 
-      els.civProposalsList.innerHTML = [...proposals]
-        .reverse()
+      els.civProposalsList.innerHTML = proposals
         .map((p) => {
           const st = STATUS_LABELS[p.status] || { text: p.status || "Pendiente", cls: "wip" };
           const rev = p.ai_review || {};
@@ -839,6 +949,13 @@ function renderInspector(being) {
     : being.action_label || being.current_action || "Observando";
   els.inspectorThinking.classList.toggle("hidden", isDead || !being.ai_thinking);
   els.inspectorThought.textContent = being.thought ? `«${being.thought}»` : "«En silencio, observando el día...»";
+  if (els.inspectorGoal) {
+    const hasGoal = !isDead && Boolean(being.personal_goal);
+    els.inspectorGoal.classList.toggle("hidden", !hasGoal);
+    if (hasGoal) {
+      els.inspectorGoal.textContent = `🎯 Meta actual: ${being.personal_goal}`;
+    }
+  }
 
   // Birth Circumstances
   const c = being.circumstances || {};
@@ -1315,17 +1432,50 @@ els.btnOpenCiv.addEventListener("click", () => {
   openModal(els.modalCiv);
 });
 
+function setCivTab(tab) {
+  els.civTabBtns.forEach((b) => b.classList.toggle("active", b.dataset.civTab === tab));
+  els.civPanelBuildings.classList.toggle("active", tab === "buildings");
+  if (els.civPanelCouncil) els.civPanelCouncil.classList.toggle("active", tab === "council");
+  els.civPanelDiscoveries.classList.toggle("active", tab === "discoveries");
+  els.civPanelInventions.classList.toggle("active", tab === "inventions");
+  els.civPanelUniverse.classList.toggle("active", tab === "universe");
+  els.civPanelMemorial.classList.toggle("active", tab === "memorial");
+}
+
 els.civTabBtns.forEach((btn) => {
   btn.addEventListener("click", () => {
-    const tab = btn.dataset.civTab;
-    els.civTabBtns.forEach((b) => b.classList.toggle("active", b.dataset.civTab === tab));
-    els.civPanelBuildings.classList.toggle("active", tab === "buildings");
-    els.civPanelDiscoveries.classList.toggle("active", tab === "discoveries");
-    els.civPanelInventions.classList.toggle("active", tab === "inventions");
-    els.civPanelUniverse.classList.toggle("active", tab === "universe");
-    els.civPanelMemorial.classList.toggle("active", tab === "memorial");
+    setCivTab(btn.dataset.civTab);
   });
 });
+
+if (els.civGoalPill) {
+  els.civGoalPill.addEventListener("click", () => {
+    renderCivilizationModal(state.snapshot?.civilization);
+    setCivTab("council");
+    openModal(els.modalCiv);
+  });
+}
+
+if (els.btnConveneCouncil) {
+  els.btnConveneCouncil.addEventListener("click", async () => {
+    els.btnConveneCouncil.disabled = true;
+    const prev = els.btnConveneCouncil.textContent;
+    els.btnConveneCouncil.textContent = "⏳ Deliberando...";
+    try {
+      const res = await apiJson("/api/civilization/council", { method: "POST" });
+      if (res?.goal?.title) {
+        showToast(`🏛️ Nueva meta del Consejo: ${res.goal.title}`, "success");
+      } else {
+        showToast(res?.message || "Consejo celebrado", "info");
+      }
+    } catch (err) {
+      showToast(`Error en el consejo: ${err.message}`, "error");
+    } finally {
+      els.btnConveneCouncil.disabled = false;
+      els.btnConveneCouncil.textContent = prev;
+    }
+  });
+}
 
 // Civilization Settings Toggles
 async function updateCivSettings(patch) {
@@ -1376,10 +1526,15 @@ els.civProposalsList.addEventListener("click", async (e) => {
   const action = btn.dataset.action;
   btn.disabled = true;
   try {
-    await apiJson(`/api/proposals/${encodeURIComponent(proposalId)}/decision`, {
+    const res = await apiJson(`/api/proposals/${encodeURIComponent(proposalId)}/decision`, {
       method: "POST",
       body: JSON.stringify({ action }),
     });
+    if (res && res.ok === false) {
+      showToast(res.message || "No se pudo procesar la propuesta", "error");
+      btn.disabled = false;
+      return;
+    }
     state.lastProposalsKey = "";
     showToast(
       action === "apply" ? "✅ Propuesta aplicada al mundo" : "Propuesta rechazada",

@@ -22,6 +22,8 @@ from .models import (
     BirthCircumstances,
     Building,
     ChatMessage,
+    CivGoal,
+    CivLaw,
     CivilizationState,
     CodeProposal,
     CreateBeingRequest,
@@ -35,6 +37,7 @@ from .models import (
     Needs,
     OUTFIT_COLORS,
     Relationship,
+    SEASONS,
     STARTER_PROFILES,
     WORLD_HEIGHT,
     WORLD_WIDTH,
@@ -73,9 +76,13 @@ ACTION_TO_ROLE: Dict[str, str] = {
     "farm": "Agricultor",
     "build": "Constructor",
     "study": "Erudito",
+    "teach": "Mentor",
     "heal": "Curandero",
     "explore": "Explorador",
     "work": "Comerciante",
+    "craft": "Artesano",
+    "celebrate": "Artista",
+    "govern": "Consejero",
 }
 
 
@@ -126,9 +133,17 @@ class WorldSimulation:
         self._action_counts: Dict[str, Dict[str, int]] = {}
         self._last_dialogue_at: float = 0.0
         self._last_natural_birth_at: float = 0.0
-        self._last_auto_research_at: float = time.monotonic()
-        self._last_auto_inspect_at: float = time.monotonic()
-        self._last_auto_expand_at: float = time.monotonic()
+        self._last_auto_research_at: float = time.monotonic() - 35.0
+        self._last_auto_inspect_at: float = time.monotonic() - 40.0
+        self._last_auto_plugin_at: float = time.monotonic() - 60.0
+        self._last_auto_expand_at: float = time.monotonic() - 45.0
+        self._last_council_at: float = time.monotonic() - 75.0
+        self._last_world_cycle_at: float = time.monotonic() - 30.0
+        self._last_building_plan_at: float = 0.0
+        self._thinking_since: Dict[str, float] = {}
+        self._planning_building: bool = False
+        self._running_council: bool = False
+        self._discovering_breakthrough: bool = False
         self._generation: int = 0
 
         if not self.load_state_if_exists():
@@ -236,11 +251,59 @@ class WorldSimulation:
     def _has_building(self, kind: str) -> bool:
         return any(b.kind == kind and b.completed for b in self.civilization.buildings)
 
+    def _count_buildings(self, *kinds: str) -> int:
+        kind_set = set(kinds)
+        return sum(1 for b in self.civilization.buildings if b.completed and b.kind in kind_set)
+
+    def _law_mult(self, effect_type: str, per_law: float = 0.16) -> float:
+        count = sum(1 for law in self.civilization.laws if law.effect_type == effect_type)
+        return 1.0 + min(0.8, count * per_law)
+
     def _active_building(self) -> Optional[Building]:
         for b in self.civilization.buildings:
             if not b.completed:
                 return b
         return None
+
+    def _find_free_building_spot(self) -> tuple[float, float]:
+        """Encuentra una ubicación despejada en el mapa (incluyendo zonas expandidas) para una nueva obra."""
+        for _ in range(40):
+            anchor = random.choice(self.zones)
+            angle = random.uniform(0.0, math.tau)
+            dist = random.uniform(75.0, 155.0)
+            cx = round(_clamp(anchor.x + math.cos(angle) * dist, 75.0, self.world_width - 75.0), 1)
+            cy = round(_clamp(anchor.y + math.sin(angle) * dist, 75.0, self.world_height - 75.0), 1)
+            too_close_bld = any(math.hypot(cx - b.x, cy - b.y) < 72.0 for b in self.civilization.buildings)
+            too_close_center = any(math.hypot(cx - z.x, cy - z.y) < 58.0 for z in self.zones)
+            if not too_close_bld and not too_close_center:
+                return cx, cy
+        return (
+            round(random.uniform(90.0, self.world_width - 90.0), 1),
+            round(random.uniform(90.0, self.world_height - 90.0), 1),
+        )
+
+    def _complete_building(self, bld: Building, builder_name: str, builder: Optional[Being]) -> None:
+        if bld.completed:
+            return
+        civ = self.civilization
+        bld.completed = True
+        bld.progress = 100.0
+        bld.built_by = builder_name
+        self._add_feed(
+            f"🏗️ ¡{builder_name} completó la obra «{bld.name}» para {civ.name}!",
+            kind="world",
+            being_id=builder.id if builder else None,
+        )
+        if builder:
+            self._add_memory(builder, f"Ayudó a terminar la construcción de {bld.name}.", kind="life")
+        living = self._living_beings()
+        for o in living:
+            o.needs.mood = round(_clamp(o.needs.mood + 6.0), 1)
+            if o.current_action == "build":
+                self._next_decision_at[o.id] = min(self._next_decision_at.get(o.id, time.monotonic()), time.monotonic() + 1.0)
+        if civ.active_goal and not civ.active_goal.completed and civ.active_goal.kind == "build":
+            civ.active_goal.progress = 100.0
+        self._ensure_next_building_planned()
 
     def _ensure_next_building_planned(self) -> None:
         if self._active_building() is not None:
@@ -262,6 +325,53 @@ class WorldSimulation:
                 self._add_feed(f"📐 La civilización planifica construir: {new_b.name}.", kind="world")
                 return
 
+        # Más allá de los 6 planos iniciales: diseñar infinitas obras nuevas de forma autónoma
+        now = time.monotonic()
+        if (
+            not self._planning_building
+            and len(self.civilization.buildings) < 40
+            and (now - self._last_building_plan_at) >= 12.0
+        ):
+            self._planning_building = True
+            self._last_building_plan_at = now
+            self._spawn_bg_task(self._plan_autonomous_building(self._generation))
+
+    async def _plan_autonomous_building(self, gen: int) -> None:
+        try:
+            living = self._living_beings()
+            preferred = [b for b in living if b.role in ("Constructor", "Artesano", "Consejero")]
+            architect = random.choice(preferred) if preferred else (random.choice(living) if living else None)
+            plan = await self.ai.propose_next_building(self.civilization, architect)
+            if gen != self._generation or self._active_building() is not None:
+                return
+            bx, by = self._find_free_building_spot()
+            new_b = Building(
+                id=f"bld_{uuid.uuid4().hex[:8]}",
+                name=plan["name"],
+                kind=plan["kind"],
+                x=bx,
+                y=by,
+                progress=0.0,
+                completed=False,
+                built_by="",
+            )
+            self.civilization.buildings.append(new_b)
+            who = architect.name if architect else self.civilization.name
+            self._add_feed(
+                f"📐 {who} diseñó una nueva obra para {self.civilization.name}: «{new_b.name}» — {plan['reason']}",
+                kind="world",
+                being_id=architect.id if architect else None,
+            )
+            if architect and architect.alive:
+                architect.thought = f"¡Comenzaremos a levantar {new_b.name}!"[:120]
+                architect.speech = f"¡Nuevo proyecto: {new_b.name}!"
+                architect.speech_ttl = 6.0
+                self._add_memory(architect, f"Diseñó el plano de {new_b.name}.", kind="life")
+        except Exception as exc:
+            error_journal.record(source="simulation", message=f"Error planificando nueva obra autónoma: {exc}", exc=exc, level="warning")
+        finally:
+            self._planning_building = False
+
     def _world_summary(self) -> str:
         h = int(self.hour) % 24
         if 6 <= h < 12:
@@ -275,8 +385,8 @@ class WorldSimulation:
         weather_label = WEATHER_LABELS.get(self.weather, self.weather)
         alive_count = len(self._living_beings())
         return (
-            f"Día {self.day}, {self._clock_str()} ({period}), clima: {weather_label}, "
-            f"habitantes vivos: {alive_count}, era: {self.civilization.era}"
+            f"Día {self.day}, {self._clock_str()} ({period}), estación: {self.civilization.season}, "
+            f"clima: {weather_label}, habitantes vivos: {alive_count}, era: {self.civilization.era}"
         )
 
     def _add_feed(self, text: str, kind: str = "info", being_id: Optional[str] = None) -> FeedItem:
@@ -327,14 +437,23 @@ class WorldSimulation:
         self._action_counts.clear()
         now = time.monotonic()
         self._last_natural_birth_at = now
-        self._last_auto_expand_at = now
+        self._last_auto_expand_at = now - 45.0
+        self._last_council_at = now - 75.0
+        self._last_auto_research_at = now - 35.0
+        self._last_auto_inspect_at = now - 40.0
+        self._last_auto_plugin_at = now - 60.0
+        self._last_world_cycle_at = now - 30.0
+        self._thinking_since.clear()
+        self._planning_building = False
+        self._running_council = False
+        self._discovering_breakthrough = False
 
         starter_roles = ["Erudito", "Comerciante", "Explorador", "Agricultor", "Constructor"]
 
         for idx, prof in enumerate(STARTER_PROFILES):
             zone_id = str(prof["zone"])
-            x, y = _random_point_in_zone(zone_id)
-            tx, ty = _random_point_in_zone(zone_id)
+            x, y = self._random_point_in_zone(zone_id)
+            tx, ty = self._random_point_in_zone(zone_id)
             bid = uuid.uuid4().hex[:8]
             needs_dict = dict(prof["needs"])  # type: ignore[arg-type]
             needs_dict.setdefault("health", 100.0)
@@ -380,8 +499,8 @@ class WorldSimulation:
                 kind="birth",
             )
             self.beings[bid] = being
-            self._next_decision_at[bid] = now + 3.0 + idx * 3.5
-            self._next_wander_at[bid] = now + random.uniform(3.0, 7.0)
+            self._next_decision_at[bid] = now + 1.5 + idx * 1.4
+            self._next_wander_at[bid] = now + random.uniform(1.5, 3.5)
 
         self._add_feed(
             f"🌅 Nace el asentamiento {self.civilization.name}. Cinco habitantes inician su historia para sobrevivir y construir una civilización.",
@@ -402,8 +521,8 @@ class WorldSimulation:
             ambition=req.ambition,
             starting_story=req.starting_story,
         )
-        x, y = _random_point_in_zone(zone_id)
-        tx, ty = _random_point_in_zone(zone_id)
+        x, y = self._random_point_in_zone(zone_id)
+        tx, ty = self._random_point_in_zone(zone_id)
         bid = uuid.uuid4().hex[:8]
         needs = initial_needs_for_origin(circ.origin)
 
@@ -441,8 +560,8 @@ class WorldSimulation:
         )
         self.beings[bid] = being
         now = time.monotonic()
-        self._next_decision_at[bid] = now + random.uniform(4.0, 9.0)
-        self._next_wander_at[bid] = now + random.uniform(3.0, 6.0)
+        self._next_decision_at[bid] = now + random.uniform(1.5, 4.0)
+        self._next_wander_at[bid] = now + random.uniform(1.5, 3.5)
 
         self._add_feed(
             f"✨ Nació {being.name} en {circ.birthplace} — {circ.origin}.",
@@ -492,12 +611,34 @@ class WorldSimulation:
         if self.hour >= 24.0:
             self.hour -= 24.0
             self.day += 1
-            self._add_feed(f"🌅 Comienza el Día {self.day} en {self.civilization.name}.", kind="world")
+            new_season = SEASONS[((self.day - 1) // 3) % len(SEASONS)]
+            if new_season != self.civilization.season:
+                self.civilization.season = new_season
+                self._add_feed(
+                    f"🍃 Cambia la estación en {self.civilization.name}: comienza {new_season}.",
+                    kind="world",
+                )
+            self._add_feed(f"🌅 Comienza el Día {self.day} ({self.civilization.season}) en {self.civilization.name}.", kind="world")
 
         living = self._living_beings()
-        move_speed = 78.0 * max(0.5, min(3.0, self.speed))
+        # Asegurar que siempre haya una obra en marcha cuando existan materiales
+        if living and self._active_building() is None and self.civilization.materials >= 15.0:
+            self._ensure_next_building_planned()
+
+        move_speed = 86.0 * max(0.5, min(3.2, self.speed))
 
         for b in living:
+            # Watchdog: evitar que ningún habitante quede atascado en ai_thinking
+            if b.ai_thinking:
+                started = self._thinking_since.get(b.id)
+                if started is None:
+                    self._thinking_since[b.id] = now
+                elif (now - started) >= 45.0:
+                    b.ai_thinking = False
+                    self._thinking_since.pop(b.id, None)
+            else:
+                self._thinking_since.pop(b.id, None)
+
             b.age_days = round(b.age_days + sim_hours / 24.0, 3)
             b.life_stage = life_stage_for_age(b.age_days)
 
@@ -518,14 +659,14 @@ class WorldSimulation:
                         b.target_x = round(_clamp(bld.x + random.uniform(-24, 24), 35.0, self.world_width - 35.0), 1)
                         b.target_y = round(_clamp(bld.y + random.uniform(-24, 24), 35.0, self.world_height - 35.0), 1)
                     else:
-                        wx, wy = self._random_point_in_zone(b.zone, margin=32.0)
+                        wx, wy = self._random_point_in_zone(b.zone, margin=28.0)
                         b.target_x = wx
                         b.target_y = wy
-                    self._next_wander_at[b.id] = now + random.uniform(4.5, 9.5)
+                    self._next_wander_at[b.id] = now + random.uniform(1.6, 3.8) / max(0.75, min(2.0, self.speed))
 
             b.zone = self._detect_zone(b.x, b.y)
 
-            # Necesidades, supervivencia, enfermedad, cultivo, ciencia y construcción
+            # Necesidades, supervivencia, enfermedad, cultivo, ciencia, oficios y construcción
             self._update_needs_and_civ(b, sim_hours, living)
 
             # Verificar muerte por salud o vejez avanzada
@@ -538,9 +679,22 @@ class WorldSimulation:
                     self._handle_death(b, "Vejez serena")
                     continue
 
-            # Disparo escalonado de decisiones IA (ritmo amigable con límites gratuitos de tokens/min)
+            # Re-planificación inmediata cuando concluye su tarea actual (para que nunca se queden parados)
+            if b.alive and not b.ai_thinking:
+                finished_task = (
+                    (b.current_action == "eat" and b.needs.hunger >= 90.0)
+                    or (b.current_action == "rest" and b.needs.energy >= 92.0)
+                    or (b.current_action == "heal" and not b.is_sick and b.needs.health >= 92.0)
+                    or (b.current_action == "build" and self._active_building() is None)
+                )
+                if finished_task:
+                    self._next_decision_at[b.id] = min(self._next_decision_at.get(b.id, now), now + 0.6)
+
+            # Disparo escalonado y ágil de decisiones IA
             if b.alive and not b.ai_thinking and now >= self._next_decision_at.get(b.id, 0.0):
-                interval = random.uniform(24.0, 40.0) / max(0.75, min(2.0, self.speed))
+                using_llm = self.ai.provider != "fallback" and bool(self.ai.base_url) and self.ai.connected
+                base_lo, base_hi = (16.0, 26.0) if using_llm else (8.5, 15.5)
+                interval = random.uniform(base_lo, base_hi) / max(0.75, min(2.5, self.speed))
                 self._next_decision_at[b.id] = now + interval
                 self._spawn_bg_task(self._run_ai_decision(b.id, self._generation))
 
@@ -548,28 +702,37 @@ class WorldSimulation:
         living = self._living_beings()
         self._check_contagion(living, sim_hours)
 
-        # Descubrimientos científicos y evolución de era
+        # Descubrimientos científicos (incluye avances infinitos) y evolución de era
         self._check_discoveries_and_era(living)
 
-        # Nacimientos naturales si hay Casas de Piedra + abundancia + buen ánimo
+        # Seguimiento de Meta Colectiva y Consejo Autónomo
+        self._update_active_goal_progress(living, now)
+        self._maybe_convene_council(living, now)
+
+        # Ciclo autónomo de clima, festivales ciudadanos y viajeros
+        self._maybe_natural_world_cycle(living, now)
+
+        # Nacimientos naturales si hay estabilidad + pareja con afinidad
         self._maybe_natural_birth(living, now)
 
         # Diálogos espontáneos entre dos muñequitos vivos cercanos
-        if len(living) >= 2 and (now - self._last_dialogue_at) >= 32.0:
+        dialogue_cd = 22.0 / max(0.75, min(2.2, self.speed))
+        if len(living) >= 2 and (now - self._last_dialogue_at) >= dialogue_cd:
             self._maybe_trigger_dialogue(living, now)
 
-        # Investigación web y lectura autónoma del Libro del Universo por eruditos en biblioteca
+        # Investigación web, lectura del Libro del Universo y creación autónoma de plugins
         self._maybe_trigger_autonomous_research_and_evolution(living, now)
 
         # Ejecutar plugins sandboxed activos (~cada 3s) con auto-rollback ante fallos
         self.plugin_engine.run_active_plugins(self, sim_hours, now)
 
         # Expansión autónoma de fronteras del mapa cuando hay abundancia de materiales
+        expand_cd = 95.0 / max(0.75, min(2.0, self.speed))
         if (
             living
-            and self.civilization.materials >= 35.0
-            and len(self.zones) < 15
-            and (now - self._last_auto_expand_at) >= 120.0
+            and self.civilization.materials >= 32.0
+            and len(self.zones) < 22
+            and (now - self._last_auto_expand_at) >= expand_cd
         ):
             self._last_auto_expand_at = now
             self._spawn_bg_task(self.expand_map_with_new_zone())
@@ -618,85 +781,119 @@ class WorldSimulation:
                 farm_bonus += 0.35
             if self._has_building("farm_plot"):
                 farm_bonus += 0.30
+            farm_bonus += 0.25 * self._count_buildings("windmill", "aqueduct", "garden")
             if "Agricultura organizada" in civ.discoveries:
                 farm_bonus += 0.25
-            farm_bonus *= civ.world_rules.food_yield_mult
-            rate = (7.5 if b.current_action == "farm" else 3.0) * farm_bonus
+            if civ.season == "Primavera":
+                farm_bonus += 0.15
+            elif civ.season == "Otoño":
+                farm_bonus += 0.20
+            elif civ.season == "Invierno" and not self._has_building("garden"):
+                farm_bonus *= 0.82
+            farm_bonus *= civ.world_rules.food_yield_mult * self._law_mult("food_bonus")
+            rate = (7.8 if b.current_action == "farm" else 3.2) * farm_bonus
             civ.food = round(min(500.0, civ.food + rate * sim_hours), 2)
-            n.energy -= 0.9 * sim_hours
-            n.wealth += 1.5 * sim_hours
-            if b.current_action == "farm" and random.random() < 0.08 * sim_hours:
-                civ.crops_planted = min(50, civ.crops_planted + 1)
+            n.energy -= 0.85 * sim_hours
+            n.wealth += 1.6 * sim_hours
+            if b.current_action == "farm" and random.random() < 0.09 * sim_hours:
+                civ.crops_planted = min(60, civ.crops_planted + 1)
 
         # 3. Cabañas / Descanso y curación
         elif ztype == "rest":
-            rate = 16.0 if b.current_action in ("rest", "heal") else 6.5
+            rate = 16.5 if b.current_action in ("rest", "heal") else 6.8
             n.energy += rate * sim_hours
-            n.mood += 0.8 * sim_hours
-            heal_mult = (1.8 if self._has_building("infirmary") else 1.0) * civ.world_rules.heal_rate_mult
+            n.mood += 0.9 * sim_hours
+            heal_mult = (
+                (1.8 if self._has_building("infirmary") else 1.0)
+                + 0.35 * self._count_buildings("clinic")
+            ) * civ.world_rules.heal_rate_mult * self._law_mult("health_bonus")
             if "Medicina herbal" in civ.discoveries:
                 heal_mult += 0.5
-            n.health += (6.5 if b.current_action == "heal" else 2.5) * heal_mult * sim_hours
+            n.health += (6.8 if b.current_action == "heal" else 2.6) * heal_mult * sim_hours
 
-        # 4. Mercado y Taller / Recolectar materiales y riqueza
+        # 4. Mercado y Taller / Recolectar materiales, forjar herramientas y riqueza
         elif ztype == "work":
-            mat_rate = 6.5 if b.current_action == "work" else 2.0
+            mat_mult = (1.0 + 0.25 * self._count_buildings("workshop", "clocktower")) * self._law_mult("materials_bonus")
+            is_working = b.current_action in ("work", "craft")
+            mat_rate = (7.2 if b.current_action == "craft" else (6.5 if b.current_action == "work" else 2.2)) * mat_mult
             civ.materials = round(min(500.0, civ.materials + mat_rate * sim_hours), 2)
-            n.wealth += (10.0 if b.current_action == "work" else 3.5) * sim_hours
-            if b.current_action == "work":
-                n.energy -= 1.2 * sim_hours
+            n.wealth += (12.0 if b.current_action == "craft" else (10.0 if b.current_action == "work" else 3.5)) * sim_hours
+            if b.current_action == "craft":
+                n.knowledge += 2.2 * sim_hours
+                civ.science = round(civ.science + 1.4 * sim_hours, 2)
+            if is_working:
+                n.energy -= 1.15 * sim_hours
 
-        # 5. Plaza Central / Socializar
+        # 5. Plaza Central / Socializar, Cultura y Gobierno
         elif ztype == "social":
             others = sum(1 for o in living if o.id != b.id and o.zone == b.zone)
-            rate = (10.0 if b.current_action == "socialize" else 4.5) + others * 2.0
+            mood_mult = (1.0 + 0.22 * self._count_buildings("theater", "monument")) * self._law_mult("mood_bonus")
+            rate = (11.0 if b.current_action in ("socialize", "celebrate") else 4.8) + others * 2.0
             n.social += rate * sim_hours
-            n.mood += 1.5 * sim_hours
+            n.mood += (3.8 if b.current_action == "celebrate" else 1.6) * mood_mult * sim_hours
 
         # 6. Bosque y Lago / Explorar, hierbas curativas y madera
         elif ztype == "nature":
             n.mood += (10.5 if b.current_action == "explore" else 4.5) * sim_hours
             n.energy += 1.0 * sim_hours
             if b.current_action == "heal" or b.is_sick:
-                herb_mult = (1.6 if "Medicina herbal" in civ.discoveries else 1.0) * civ.world_rules.heal_rate_mult
+                herb_mult = (1.6 if "Medicina herbal" in civ.discoveries else 1.0) * civ.world_rules.heal_rate_mult * self._law_mult("health_bonus")
                 n.health += 5.5 * herb_mult * sim_hours
-            if b.current_action == "work":
-                civ.materials = round(min(500.0, civ.materials + 5.0 * sim_hours), 2)
+            if b.current_action in ("work", "explore"):
+                civ.materials = round(min(500.0, civ.materials + (5.2 if b.current_action == "work" else 1.8) * sim_hours), 2)
 
-        # 7. Biblioteca / Estudiar y Ciencia
+        # 7. Biblioteca y Zonas de Conocimiento / Estudiar, Enseñar y Ciencia
         elif ztype == "knowledge":
-            sci_mult = (1.45 if self._has_building("school") else 1.0) * civ.world_rules.science_rate_mult
+            sci_mult = (
+                (1.45 if self._has_building("school") else 1.0)
+                + 0.30 * self._count_buildings("observatory", "academy")
+            ) * civ.world_rules.science_rate_mult * self._law_mult("science_bonus")
             if "Escritura y leyes" in civ.discoveries:
                 sci_mult += 0.25
-            know_rate = (9.0 if b.current_action == "study" else 3.0) * sci_mult
+            know_rate = (9.5 if b.current_action in ("study", "teach") else 3.2) * sci_mult
             n.knowledge += know_rate * sim_hours
-            civ.science = round(civ.science + (5.5 if b.current_action == "study" else 1.5) * sci_mult * sim_hours, 2)
-            n.mood += 4.0 * sim_hours
+            civ.science = round(civ.science + (6.0 if b.current_action in ("study", "teach") else 1.6) * sci_mult * sim_hours, 2)
+            n.mood += 4.2 * sim_hours
+
+        # --- Acciones autónomas colaborativas (enseñar, celebrar, gobernar) ---
+        if b.current_action == "teach":
+            sci_mult = civ.world_rules.science_rate_mult * self._law_mult("science_bonus")
+            civ.science = round(civ.science + 2.8 * sci_mult * sim_hours, 2)
+            n.social += 4.0 * sim_hours
+            for other in living:
+                if other.id != b.id and math.hypot(other.x - b.x, other.y - b.y) < 130.0:
+                    other.needs.knowledge = round(_clamp(other.needs.knowledge + 6.5 * sim_hours), 1)
+                    other.needs.mood = round(_clamp(other.needs.mood + 1.5 * sim_hours), 1)
+        elif b.current_action == "celebrate":
+            for other in living:
+                if other.zone == b.zone:
+                    other.needs.mood = round(_clamp(other.needs.mood + 3.2 * sim_hours), 1)
+                    other.needs.social = round(_clamp(other.needs.social + 2.4 * sim_hours), 1)
+        elif b.current_action == "govern":
+            n.social += 3.5 * sim_hours
+            civ.science = round(civ.science + 1.5 * sim_hours, 2)
+            active_for_gov = self._active_building()
+            if active_for_gov and civ.materials > 1.0:
+                active_for_gov.progress = round(min(100.0, active_for_gov.progress + 2.2 * sim_hours), 1)
+                if active_for_gov.progress >= 100.0 and not active_for_gov.completed:
+                    self._complete_building(active_for_gov, b.name, b)
 
         # --- Construcción de estructuras activas ---
         active_bld = self._active_building()
         if b.current_action == "build" and active_bld and civ.materials > 0.3:
             dist_to_bld = math.hypot(b.x - active_bld.x, b.y - active_bld.y)
-            if dist_to_bld < 140.0 or b.zone in ("plaza", "market"):
-                build_mult = (1.35 if "Arquitectura en piedra" in civ.discoveries else 1.0) * civ.world_rules.build_speed_mult
-                mat_cost = min(civ.materials, 3.2 * sim_hours)
+            if dist_to_bld < 165.0 or ztype in ("social", "work"):
+                build_mult = (
+                    (1.35 if "Arquitectura en piedra" in civ.discoveries else 1.0)
+                    + 0.2 * self._count_buildings("clocktower", "workshop")
+                ) * civ.world_rules.build_speed_mult * self._law_mult("build_bonus")
+                mat_cost = min(civ.materials, 3.0 * sim_hours)
                 civ.materials = round(max(0.0, civ.materials - mat_cost), 2)
-                active_bld.progress = round(min(100.0, active_bld.progress + 11.0 * build_mult * sim_hours), 1)
-                n.energy -= 1.0 * sim_hours
-                n.mood += 1.2 * sim_hours
+                active_bld.progress = round(min(100.0, active_bld.progress + 12.5 * build_mult * sim_hours), 1)
+                n.energy -= 0.95 * sim_hours
+                n.mood += 1.4 * sim_hours
                 if active_bld.progress >= 100.0 and not active_bld.completed:
-                    active_bld.completed = True
-                    active_bld.progress = 100.0
-                    active_bld.built_by = b.name
-                    self._add_feed(
-                        f"🏗️ ¡{b.name} completó la obra «{active_bld.name}» para {civ.name}!",
-                        kind="world",
-                        being_id=b.id,
-                    )
-                    self._add_memory(b, f"Ayudó a terminar la construcción de {active_bld.name}.", kind="life")
-                    for o in living:
-                        o.needs.mood = round(_clamp(o.needs.mood + 6.0), 1)
-                    self._ensure_next_building_planned()
+                    self._complete_building(active_bld, b.name, b)
 
         # --- Salud, Desnutrición, Enfermedad y Curación ---
         sick_chance_mult = civ.world_rules.sickness_chance_mult
@@ -827,11 +1024,37 @@ class WorldSimulation:
                 for b in living:
                     b.needs.mood = round(_clamp(b.needs.mood + 7.0), 1)
                     self._add_memory(b, f"Celebró el descubrimiento de {name}.", kind="event")
+                if civ.active_goal and not civ.active_goal.completed and civ.active_goal.kind == "science":
+                    civ.active_goal.progress = 100.0
+
+        # Descubrimientos abiertos infinitos más allá de los hitos iniciales (cada +180 de ciencia)
+        base_milestone_count = len(DISCOVERY_MILESTONES)
+        extra_done = max(0, len(civ.discoveries) - base_milestone_count)
+        next_open_threshold = 1200.0 + extra_done * 180.0
+        if (
+            living
+            and len(civ.discoveries) >= base_milestone_count
+            and civ.science >= next_open_threshold
+            and not self._discovering_breakthrough
+        ):
+            self._discovering_breakthrough = True
+            self._spawn_bg_task(self._run_open_breakthrough(self._generation))
 
         completed_count = sum(1 for b in civ.buildings if b.completed)
         disc_count = len(civ.discoveries)
+        zones_count = len(self.zones)
+        laws_count = len(civ.laws)
+
         new_era = "Asentamiento"
-        if completed_count >= 5 and disc_count >= 4:
+        if completed_count >= 14 and disc_count >= 11 and zones_count >= 12:
+            new_era = "Era Trascendente"
+        elif completed_count >= 11 and disc_count >= 9 and zones_count >= 10:
+            new_era = "Civilización Estelar"
+        elif completed_count >= 9 and disc_count >= 7 and laws_count >= 3:
+            new_era = "República del Saber"
+        elif completed_count >= 7 and disc_count >= 5:
+            new_era = "Metrópoli"
+        elif completed_count >= 5 and disc_count >= 4:
             new_era = "Ciudad"
         elif completed_count >= 3 and disc_count >= 2:
             new_era = "Pueblo"
@@ -840,6 +1063,7 @@ class WorldSimulation:
 
         if new_era != civ.era:
             civ.era = new_era
+            civ.autonomy_level = max(civ.autonomy_level, 1 + len(civ.completed_goals) // 2)
             self._add_feed(
                 f"🏛️ ¡{civ.name} ha evolucionado a la era de «{new_era}»!",
                 kind="world",
@@ -848,12 +1072,262 @@ class WorldSimulation:
                 b.needs.mood = round(_clamp(b.needs.mood + 10.0), 1)
                 self._add_memory(b, f"Presenció cómo {civ.name} alcanzó la era de {new_era}.", kind="event")
 
+    async def _run_open_breakthrough(self, gen: int) -> None:
+        try:
+            living = self._living_beings()
+            scholar = max(living, key=lambda b: b.needs.knowledge) if living else None
+            disc_name = await self.ai.invent_scientific_breakthrough(scholar, self.civilization)
+            if gen != self._generation or not disc_name:
+                return
+            if disc_name not in self.civilization.discoveries:
+                self.civilization.discoveries.append(disc_name)
+                who = scholar.name if scholar else self.civilization.name
+                self._add_feed(
+                    f"🌌 ¡Avance histórico de {who}: «{disc_name}»!",
+                    kind="world",
+                    being_id=scholar.id if scholar else None,
+                )
+                if scholar and scholar.alive:
+                    scholar.speech = f"¡Descubrimos {disc_name}!"
+                    scholar.speech_ttl = 7.0
+                for b in living:
+                    b.needs.mood = round(_clamp(b.needs.mood + 8.0), 1)
+                    self._add_memory(b, f"Celebró el avance científico «{disc_name}».", kind="event")
+                if self.civilization.active_goal and not self.civilization.active_goal.completed and self.civilization.active_goal.kind == "science":
+                    self.civilization.active_goal.progress = 100.0
+        except Exception as exc:
+            error_journal.record(source="simulation", message=f"Error generando descubrimiento abierto: {exc}", exc=exc, level="warning")
+        finally:
+            self._discovering_breakthrough = False
+
+    # ------------------------------------------------------------------
+    # Consejo Autónomo, Metas Colectivas, Leyes y Ciclo Dinámico del Mundo
+    # ------------------------------------------------------------------
+    def _update_active_goal_progress(self, living: List[Being], now: float) -> None:
+        civ = self.civilization
+        goal = civ.active_goal
+        if not goal or goal.completed:
+            return
+
+        if goal.kind == "build":
+            active_bld = self._active_building()
+            if active_bld:
+                goal.progress = max(goal.progress, round(active_bld.progress, 1))
+        elif goal.kind == "food":
+            goal.progress = round(_clamp((civ.food / max(1.0, goal.target_value)) * 100.0), 1)
+        elif goal.kind == "materials":
+            goal.progress = round(_clamp((civ.materials / max(1.0, goal.target_value)) * 100.0), 1)
+        elif goal.kind == "science":
+            goal.progress = round(_clamp((civ.science / max(1.0, goal.target_value)) * 100.0), 1)
+        elif goal.kind == "expand":
+            goal.progress = round(_clamp((len(self.zones) / max(1.0, goal.target_value)) * 100.0), 1)
+        elif goal.kind == "invention":
+            goal.progress = round(_clamp((len(civ.inventions) / max(1.0, goal.target_value)) * 100.0), 1)
+        elif goal.kind == "plugin":
+            goal.progress = round(_clamp((len(civ.plugins) / max(1.0, goal.target_value)) * 100.0), 1)
+        elif goal.kind == "festival":
+            avg_mood = sum(b.needs.mood for b in living) / max(1, len(living))
+            if self.weather == "festival" or avg_mood >= 82.0:
+                goal.progress = min(100.0, round(goal.progress + 1.4, 1))
+            else:
+                goal.progress = max(goal.progress, round(_clamp((avg_mood / 82.0) * 85.0), 1))
+
+        if goal.progress >= 100.0 and not goal.completed:
+            goal.completed = True
+            goal.progress = 100.0
+            goal.completed_at = self.format_time()
+            civ.completed_goals.insert(0, goal.model_copy())
+            if len(civ.completed_goals) > 20:
+                civ.completed_goals = civ.completed_goals[:20]
+            civ.autonomy_level = 1 + len(civ.completed_goals)
+            self._add_feed(
+                f"🏆 ¡Meta colectiva cumplida en {civ.name}: «{goal.title}»! (Autonomía Nv.{civ.autonomy_level})",
+                kind="world",
+            )
+            for b in living:
+                b.needs.mood = round(_clamp(b.needs.mood + 9.0), 1)
+                self._add_memory(b, f"Celebró haber completado la meta colectiva «{goal.title}».", kind="event")
+            # Preparar próximo consejo pronto para que nunca pierdan impulso
+            self._last_council_at = min(self._last_council_at, now - 75.0)
+
+    def _maybe_convene_council(self, living: List[Being], now: float) -> None:
+        if not living or self._running_council:
+            return
+        need_new_goal = self.civilization.active_goal is None or self.civilization.active_goal.completed
+        council_cd = (25.0 if need_new_goal else 130.0) / max(0.75, min(2.2, self.speed))
+        if (now - self._last_council_at) < council_cd:
+            return
+        self._last_council_at = now
+        self._running_council = True
+        self._spawn_bg_task(self.convene_autonomous_council(self._generation))
+
+    async def convene_autonomous_council(self, gen: Optional[int] = None) -> Dict[str, Any]:
+        target_gen = self._generation if gen is None else gen
+        try:
+            living = self._living_beings()
+            if not living or target_gen != self._generation:
+                return {"ok": False, "message": "No hay habitantes vivos para el consejo."}
+
+            leaders = sorted(living, key=lambda b: b.needs.knowledge + b.age_days * 2.5, reverse=True)[:4]
+            outcome = await self.ai.hold_council_session(leaders, self.civilization, self.zones)
+            if target_gen != self._generation:
+                return {"ok": False, "message": "Generación reiniciada."}
+
+            civ = self.civilization
+            civ.council_count += 1
+            gkind = outcome["goal_kind"]
+
+            if gkind == "food":
+                target_val = round(min(480.0, max(85.0, civ.food + 35.0)), 1)
+            elif gkind == "materials":
+                target_val = round(min(480.0, max(70.0, civ.materials + 35.0)), 1)
+            elif gkind == "science":
+                target_val = round(civ.science + 45.0, 1)
+            elif gkind == "expand":
+                target_val = float(min(22, len(self.zones) + 1))
+            elif gkind == "invention":
+                target_val = float(len(civ.inventions) + 1)
+            elif gkind == "plugin":
+                target_val = float(len(civ.plugins) + 1)
+            else:
+                target_val = 100.0
+
+            spokesperson = leaders[0]
+            new_goal = CivGoal(
+                id=f"goal_{uuid.uuid4().hex[:8]}",
+                title=outcome["goal_title"],
+                description=outcome["goal_description"],
+                kind=gkind,
+                target_value=target_val,
+                progress=0.0,
+                completed=False,
+                proposed_by=spokesperson.name,
+                created_at=self.format_time(),
+            )
+            civ.active_goal = new_goal
+
+            if gkind == "build" and self._active_building() is None:
+                self._ensure_next_building_planned()
+            elif gkind == "festival":
+                self.trigger_event("festival", f"🎉 ¡{spokesperson.name} y el Consejo convocan un Festival comunitario en {civ.name}!")
+            elif gkind == "expand" and self.civilization.materials >= 20.0 and len(self.zones) < 22:
+                self._spawn_bg_task(self.expand_map_with_new_zone(being_id=spokesperson.id))
+            elif gkind == "invention" and civ.web_research_enabled and not spokesperson.ai_thinking:
+                self._spawn_bg_task(self.trigger_being_research(spokesperson.id, None))
+            elif gkind == "plugin" and civ.self_evolution_enabled and not spokesperson.ai_thinking:
+                self._spawn_bg_task(self.trigger_being_create_plugin(spokesperson.id))
+
+            enacted_law: Optional[CivLaw] = None
+            if outcome.get("enact_law") and outcome.get("law_title"):
+                enacted_law = CivLaw(
+                    id=f"law_{uuid.uuid4().hex[:8]}",
+                    title=outcome["law_title"],
+                    description=outcome["law_description"],
+                    effect_type=outcome["law_effect"],
+                    author=spokesperson.name,
+                    enacted_at=self.format_time(),
+                )
+                civ.laws.insert(0, enacted_law)
+                if len(civ.laws) > 12:
+                    civ.laws = civ.laws[:12]
+                self._add_feed(
+                    f"⚖️ Nueva ley autónoma en {civ.name}: «{enacted_law.title}» — {enacted_law.description}",
+                    kind="world",
+                    being_id=spokesperson.id,
+                )
+
+            spokesperson.speech = outcome["decree"][:90]
+            spokesperson.speech_ttl = 7.5
+            spokesperson.thought = f"Nuestro nuevo rumbo colectivo: {new_goal.title}."[:120]
+            self._add_feed(
+                f"🏛️ Consejo #{civ.council_count} ({spokesperson.name}): «{new_goal.title}» — {new_goal.description}",
+                kind="world",
+                being_id=spokesperson.id,
+            )
+            for leader in leaders:
+                self._add_memory(leader, f"Participó en el Consejo #{civ.council_count} y acordó «{new_goal.title}».", kind="life")
+                # Motivar a los ciudadanos a re-evaluar acciones alineadas con la nueva meta
+                self._next_decision_at[leader.id] = min(self._next_decision_at.get(leader.id, time.monotonic()), time.monotonic() + 2.5)
+
+            return {
+                "ok": True,
+                "goal": new_goal.model_dump(),
+                "law": enacted_law.model_dump() if enacted_law else None,
+            }
+        except Exception as exc:
+            error_journal.record(source="simulation", message=f"Error en consejo autónomo: {exc}", exc=exc, level="warning")
+            return {"ok": False, "message": str(exc)}
+        finally:
+            self._running_council = False
+
+    def _maybe_natural_world_cycle(self, living: List[Being], now: float) -> None:
+        if not living:
+            return
+        cycle_cd = 105.0 / max(0.75, min(2.2, self.speed))
+        if (now - self._last_world_cycle_at) < cycle_cd:
+            return
+        self._last_world_cycle_at = now
+
+        # Si hay pocos habitantes vivos, un viajero curioso puede llegar por su cuenta al asentamiento
+        if len(living) < 6 and self.civilization.food >= 28.0 and random.random() < 0.45:
+            newcomer = self.spawn_being(CreateBeingRequest())
+            newcomer.speech = f"¡Escuché hablar de {self.civilization.name} y vine a sumar!"
+            newcomer.speech_ttl = 7.0
+            self._add_feed(
+                f"🧭 Un viajero autónomo ({newcomer.name}) llegó atraído por la reputación de {self.civilization.name}.",
+                kind="birth",
+                being_id=newcomer.id,
+            )
+            return
+
+        # Transiciones climáticas y celebraciones espontáneas según la estación
+        season = self.civilization.season
+        roll = random.random()
+        if self.weather in ("storm", "plague"):
+            self.trigger_event("sunny", f"☀️ El cielo vuelve a despejarse sobre {self.civilization.name}.")
+        elif self.weather == "festival":
+            self.trigger_event("sunny", f"🌤️ Tras la fiesta, {self.civilization.name} retoma sus proyectos con entusiasmo.")
+        elif season == "Primavera":
+            if roll < 0.35:
+                self.trigger_event("rain", "🌧️ Lluvia primaveral suave riega los campos de cultivo.")
+            elif roll < 0.62 and self.civilization.food >= 45.0:
+                self.trigger_event("harvest", "🌱 ¡Brote primaveral! Los cultivos florecen con fuerza.")
+            else:
+                self.trigger_event("sunny")
+        elif season == "Verano":
+            if roll < 0.35 and self.civilization.food >= 50.0:
+                self.trigger_event("festival", f"🎉 Los habitantes organizan un festival de verano en {self.civilization.name}!")
+            elif roll < 0.55:
+                self.trigger_event("abundance", "🌟 Un día radiante de verano trae abundancia al taller y al granero.")
+            elif roll < 0.72:
+                self.trigger_event("storm", "⛈️ Breve tormenta de verano refresca el valle.")
+            else:
+                self.trigger_event("sunny")
+        elif season == "Otoño":
+            if roll < 0.48:
+                self.trigger_event("harvest", "🌾 ¡Gran cosecha de otoño! Los agricultores celebran el fruto del año.")
+            elif roll < 0.78:
+                self.trigger_event("rain", "🌧️ Brisa y llovizna otoñal sobre los tejados.")
+            else:
+                self.trigger_event("sunny")
+        else:  # Invierno
+            if roll < 0.32:
+                self.trigger_event("storm", "❄️ Viento frío y tormenta invernal invitan a reunirse bajo techo.")
+            elif roll < 0.60:
+                self.trigger_event("abundance", "🔥 Solidaridad invernal: el pueblo comparte leña y provisiones.")
+            else:
+                self.trigger_event("sunny", "☀️ Sol despejado de invierno ilumina el valle.")
+
     def _maybe_natural_birth(self, living: List[Being], now: float) -> None:
-        if len(living) >= 12 or len(living) < 2:
+        houses_done = self._count_buildings("houses")
+        custom_zones = sum(1 for z in self.zones if z.is_custom)
+        max_pop = min(26, 10 + houses_done * 3 + custom_zones)
+        if len(living) >= max_pop or len(living) < 2:
             return
-        if (now - self._last_natural_birth_at) < 110.0:
+        birth_cd = 95.0 / max(0.75, min(2.2, self.speed))
+        if (now - self._last_natural_birth_at) < birth_cd:
             return
-        min_food = 35.0 if self._has_building("houses") else 48.0
+        min_food = 32.0 if self._has_building("houses") else 45.0
         if self.civilization.food < min_food:
             return
 
@@ -917,19 +1391,17 @@ class WorldSimulation:
         )
         new_b.age_days = 0.0
         new_b.life_stage = life_stage_for_age(0.0)
-        new_b.x, new_b.y = _random_point_in_zone("homes", zones=self.zones, world_width=self.world_width, world_height=self.world_height)
+        new_b.x, new_b.y = self._random_point_in_zone("homes")
         new_b.target_x, new_b.target_y = new_b.x, new_b.y
 
         # Vínculos familiares iniciales fuertes
         for parent in (a, b):
             parent.relationships[new_b.id] = Relationship(
-                target_id=new_b.id,
                 name=new_b.name,
                 affinity=60,
                 note=f"Mi hijo/a recién nacido/a ({self.format_time()})",
             )
             new_b.relationships[parent.id] = Relationship(
-                target_id=parent.id,
                 name=parent.name,
                 affinity=60,
                 note=f"Mi madre/padre ({parent.role})",
@@ -953,13 +1425,20 @@ class WorldSimulation:
             return
 
         being.ai_thinking = True
+        self._thinking_since[being_id] = time.monotonic()
         try:
             nearby = [
                 o.name
                 for o in self._living_beings()
                 if o.id != being.id and math.hypot(o.x - being.x, o.y - being.y) < 170
             ]
-            result = await self.ai.decide_action(being, self._world_summary(), nearby, self.civilization)
+            result = await self.ai.decide_action(
+                being,
+                self._world_summary(),
+                nearby,
+                self.civilization,
+                zones=self.zones,
+            )
             if gen != self._generation or being_id not in self.beings or not self.beings[being_id].alive:
                 return
 
@@ -967,11 +1446,14 @@ class WorldSimulation:
             target_zone = result["target_zone"]
             thought = result["thought"]
             speech = result["speech"]
+            personal_goal = result.get("personal_goal") or ""
             ai_source = result.get("ai_source", "fallback")
 
             being.current_action = action
             being.action_label = ACTION_LABELS.get(action, "Viviendo su día")
             being.thought = thought
+            if personal_goal:
+                being.personal_goal = personal_goal
             being.ai_source = ai_source
             self._record_role_experience(being, action)
 
@@ -981,14 +1463,15 @@ class WorldSimulation:
 
             active_bld = self._active_building()
             if action == "build" and active_bld:
-                being.target_x = round(_clamp(active_bld.x + random.uniform(-22, 22), 35.0, WORLD_WIDTH - 35.0), 1)
-                being.target_y = round(_clamp(active_bld.y + random.uniform(-22, 22), 35.0, WORLD_HEIGHT - 35.0), 1)
+                being.target_x = round(_clamp(active_bld.x + random.uniform(-22, 22), 35.0, self.world_width - 35.0), 1)
+                being.target_y = round(_clamp(active_bld.y + random.uniform(-22, 22), 35.0, self.world_height - 35.0), 1)
             else:
-                tx, ty = _random_point_in_zone(target_zone)
+                tx, ty = self._random_point_in_zone(target_zone)
                 being.target_x = tx
                 being.target_y = ty
 
-            zone_name = ZONES_BY_ID.get(target_zone).name if target_zone in ZONES_BY_ID else target_zone
+            zone_obj = self._zone_by_id(target_zone)
+            zone_name = zone_obj.name if zone_obj else target_zone
             self._add_memory(being, f"Decidió {being.action_label.lower()} en {zone_name}.", kind="action")
             if speech:
                 self._add_feed(f"💬 {being.name}: «{speech}»", kind="speech", being_id=being.id)
@@ -997,6 +1480,7 @@ class WorldSimulation:
         finally:
             if being_id in self.beings:
                 self.beings[being_id].ai_thinking = False
+            self._thinking_since.pop(being_id, None)
 
     def _maybe_trigger_dialogue(self, living: List[Being], now: float) -> None:
         candidates: List[tuple[Being, Being]] = []
@@ -1152,7 +1636,7 @@ class WorldSimulation:
             for b in living:
                 b.needs.mood = round(_clamp(b.needs.mood + 14.0), 1)
                 b.needs.social = round(_clamp(b.needs.social + 10.0), 1)
-                tx, ty = _random_point_in_zone("plaza")
+                tx, ty = self._random_point_in_zone("plaza")
                 b.target_x, b.target_y = tx, ty
                 b.current_action = "socialize"
                 b.action_label = "Celebrando el festival"
@@ -1165,7 +1649,7 @@ class WorldSimulation:
             for b in living:
                 b.needs.mood = round(_clamp(b.needs.mood - 6.0), 1)
                 shelter = "homes" if random.random() < 0.6 else "tavern"
-                tx, ty = _random_point_in_zone(shelter)
+                tx, ty = self._random_point_in_zone(shelter)
                 b.target_x, b.target_y = tx, ty
                 b.speech = "¡Qué tormenta! Mejor buscar refugio."
                 b.speech_ttl = 5.5
@@ -1227,21 +1711,42 @@ class WorldSimulation:
         scholars = [
             b
             for b in living
-            if b.zone == "library" and b.needs.knowledge >= 25.0 and not b.ai_thinking
+            if (self._zone_by_id(b.zone).type == "knowledge" or b.role in ("Erudito", "Mentor"))
+            and b.needs.knowledge >= 22.0
+            and not b.ai_thinking
         ]
         if not scholars:
             return
 
-        if self.civilization.web_research_enabled and (now - self._last_auto_research_at) >= 75.0:
+        speed_scale = max(0.75, min(2.2, self.speed))
+        if self.civilization.web_research_enabled and (now - self._last_auto_research_at) >= (65.0 / speed_scale):
             self._last_auto_research_at = now
             chosen = random.choice(scholars)
             self._spawn_bg_task(self.trigger_being_research(chosen.id, None))
             return
 
-        if self.civilization.self_evolution_enabled and (now - self._last_auto_inspect_at) >= 115.0:
+        if self.civilization.self_evolution_enabled and (now - self._last_auto_inspect_at) >= (100.0 / speed_scale):
             self._last_auto_inspect_at = now
-            chosen = random.choice(scholars)
-            self._spawn_bg_task(self.trigger_being_code_inspection(chosen.id))
+            pending_count = sum(
+                1 for p in self.civilization.code_proposals if p.status == "approved_pending"
+            )
+            if pending_count < 4:
+                chosen = random.choice(scholars)
+                self._spawn_bg_task(self.trigger_being_code_inspection(chosen.id, autonomous=True))
+                return
+
+        # Creación autónoma de plugins sandboxed por eruditos con alto conocimiento
+        active_plugins = sum(1 for p in self.civilization.plugins if p.status == "active")
+        if (
+            self.civilization.self_evolution_enabled
+            and active_plugins < 8
+            and (now - self._last_auto_plugin_at) >= (145.0 / speed_scale)
+        ):
+            senior_scholars = [b for b in scholars if b.needs.knowledge >= 30.0]
+            if senior_scholars:
+                self._last_auto_plugin_at = now
+                chosen = random.choice(senior_scholars)
+                self._spawn_bg_task(self.trigger_being_create_plugin(chosen.id))
 
     async def trigger_being_research(
         self,
@@ -1256,10 +1761,29 @@ class WorldSimulation:
         if not self.civilization.web_research_enabled:
             return {"ok": False, "message": "La investigación en Internet está desactivada.", "invention": None}
 
-        chosen_topic = (topic or "").strip() or random.choice(RESEARCH_TOPIC_POOL)
+        chosen_topic = (topic or "").strip()
+        recent_urls = [inv.source_url for inv in self.civilization.inventions[:8] if inv.source_url]
         being.ai_thinking = True
+        self._thinking_since[being.id] = time.monotonic()
         try:
-            res = await web_research(chosen_topic)
+            if not chosen_topic:
+                chosen_topic = await self.ai.generate_research_topic(being, self.civilization)
+            ai_source_plan = await self.ai.suggest_research_source(
+                being,
+                chosen_topic,
+                self.civilization,
+                recent_urls=recent_urls,
+            )
+            preferred_urls = ai_source_plan.get("urls", []) if ai_source_plan else []
+            preferred_source = ai_source_plan.get("source_name", "") if ai_source_plan else ""
+            alt_query = ai_source_plan.get("search_query", "") if ai_source_plan else ""
+
+            res = await web_research(
+                chosen_topic,
+                preferred_urls=preferred_urls,
+                preferred_source_name=preferred_source,
+                search_query=alt_query,
+            )
             synth = await self.ai.synthesize_invention(being, chosen_topic, res, self.civilization)
         finally:
             being.ai_thinking = False
@@ -1271,6 +1795,7 @@ class WorldSimulation:
             description=synth["description"],
             research_topic=res.get("title") or chosen_topic,
             source_url=res.get("url") or "",
+            source_name=res.get("source_name") or "",
             time=self.format_time(),
         )
         self.civilization.inventions.insert(0, inv)
@@ -1287,13 +1812,14 @@ class WorldSimulation:
         being.ai_source = synth.get("ai_source", being.ai_source)
         self._record_role_experience(being, "study")
 
+        source_tag = f" ({inv.source_name})" if inv.source_name else ""
         self._add_memory(
             being,
-            f"Investigó «{inv.research_topic}» en Internet e ideó «{inv.name}».",
+            f"Investigó «{inv.research_topic}»{source_tag} e ideó «{inv.name}».",
             kind="life",
         )
         self._add_feed(
-            f"🌐 {being.name} investigó «{inv.research_topic}» y creó la invención: «{inv.name}».",
+            f"🌐 {being.name} investigó «{inv.research_topic}»{source_tag} y creó la invención: «{inv.name}».",
             kind="world",
             being_id=being.id,
         )
@@ -1305,6 +1831,98 @@ class WorldSimulation:
             "invention": inv.model_dump(),
         }
 
+    @staticmethod
+    def _norm_proposal_text(text: str) -> str:
+        return " ".join(str(text or "").strip().lower().split())
+
+    def _is_duplicate_or_noop_proposal(self, prop_dict: Dict[str, Any]) -> Optional[str]:
+        ctype = str(prop_dict.get("proposed_change_type", "world_rule")).strip().lower()
+        norm_title = self._norm_proposal_text(prop_dict.get("title", ""))
+        norm_snippet = self._norm_proposal_text(prop_dict.get("code_snippet", ""))
+        rule_patch = prop_dict.get("rule_patch") or {}
+
+        if ctype == "world_rule":
+            if isinstance(rule_patch, dict) and rule_patch:
+                wr = self.civilization.world_rules
+                has_effective_change = False
+                normalized_patch: Dict[str, float] = {}
+                for k, v in rule_patch.items():
+                    if hasattr(wr, k):
+                        try:
+                            clamped = round(max(0.5, min(2.5, float(v))), 2)
+                        except Exception:
+                            continue
+                        normalized_patch[k] = clamped
+                        current = float(getattr(wr, k))
+                        if abs(clamped - current) >= 0.01:
+                            has_effective_change = True
+                if normalized_patch and not has_effective_change:
+                    return "Las leyes propuestas ya coinciden con los valores actuales del universo."
+                if normalized_patch:
+                    patch_sig = tuple(sorted(normalized_patch.items()))
+                    for existing in self.civilization.code_proposals:
+                        if existing.proposed_change_type != "world_rule":
+                            continue
+                        if existing.status not in ("approved_pending", "rejected_by_user"):
+                            continue
+                        ex_sig = tuple(
+                            sorted(
+                                (k, round(float(v), 2))
+                                for k, v in (existing.rule_patch or {}).items()
+                            )
+                        )
+                        if ex_sig == patch_sig:
+                            return "Ya existe una propuesta equivalente para estas leyes del mundo."
+        else:
+            for existing in self.civilization.code_proposals:
+                ex_title = self._norm_proposal_text(existing.title)
+                ex_snippet = self._norm_proposal_text(existing.code_snippet)
+                if norm_title and ex_title == norm_title:
+                    return f"La propuesta «{existing.title}» ya fue registrada anteriormente."
+                if (
+                    existing.proposed_change_type == "code_patch"
+                    and norm_snippet
+                    and ex_snippet == norm_snippet
+                ):
+                    return f"Ese parche de código ya fue propuesto en «{existing.title}»."
+
+        return None
+
+    def _deduplicate_existing_proposals(self) -> int:
+        proposals = self.civilization.code_proposals
+        if len(proposals) <= 1:
+            return 0
+
+        def group_key(p: CodeProposal) -> tuple:
+            norm_title = self._norm_proposal_text(p.title)
+            if p.proposed_change_type == "code_patch":
+                norm_snippet = self._norm_proposal_text(p.code_snippet)
+                return ("code_patch", norm_title or norm_snippet)
+            patch_sig = tuple(
+                sorted((k, round(float(v), 2)) for k, v in (p.rule_patch or {}).items())
+            )
+            return ("world_rule", norm_title, patch_sig)
+
+        best_index_for_key: Dict[tuple, int] = {}
+        for idx, p in enumerate(proposals):
+            key = group_key(p)
+            if key not in best_index_for_key:
+                best_index_for_key[key] = idx
+            else:
+                prev_idx = best_index_for_key[key]
+                prev = proposals[prev_idx]
+                # Preferir una propuesta ya decidida (aplicada/rechazada) sobre clones pendientes
+                if prev.status == "approved_pending" and p.status != "approved_pending":
+                    best_index_for_key[key] = idx
+
+        keep_indices = set(best_index_for_key.values())
+        removed = len(proposals) - len(keep_indices)
+        if removed > 0:
+            self.civilization.code_proposals = [
+                p for idx, p in enumerate(proposals) if idx in keep_indices
+            ]
+        return removed
+
     def _apply_rule_patch(self, rule_patch: Dict[str, float]) -> None:
         wr = self.civilization.world_rules
         for k, v in rule_patch.items():
@@ -1312,7 +1930,11 @@ class WorldSimulation:
                 clamped = round(max(0.5, min(2.5, float(v))), 2)
                 setattr(wr, k, clamped)
 
-    async def trigger_being_code_inspection(self, being_id: str) -> Dict[str, Any]:
+    async def trigger_being_code_inspection(
+        self,
+        being_id: str,
+        autonomous: bool = False,
+    ) -> Dict[str, Any]:
         being = self.beings.get(being_id)
         if not being:
             raise KeyError(f"Habitante '{being_id}' no encontrado.")
@@ -1325,6 +1947,29 @@ class WorldSimulation:
         try:
             target_file, excerpt = read_world_source_excerpt(PROJECT_ROOT)
             prop_dict = await self.ai.propose_world_improvement(being, target_file, excerpt, self.civilization)
+            if not prop_dict:
+                if not autonomous:
+                    being.thought = "Revisé el Libro del Universo; todas las mejoras conocidas ya fueron propuestas."[:120]
+                return {
+                    "ok": True,
+                    "skipped": True,
+                    "message": "No hay nuevas propuestas de evolución disponibles por ahora.",
+                    "proposal": None,
+                    "world_rules": self.civilization.world_rules.model_dump(),
+                }
+
+            dup_reason = self._is_duplicate_or_noop_proposal(prop_dict)
+            if dup_reason:
+                if not autonomous:
+                    being.thought = f"Estudié {target_file}, pero esa mejora ya había sido planteada."[:120]
+                return {
+                    "ok": True,
+                    "skipped": True,
+                    "message": dup_reason,
+                    "proposal": None,
+                    "world_rules": self.civilization.world_rules.model_dump(),
+                }
+
             review = await self.ai.review_world_proposal(prop_dict, target_file)
         finally:
             being.ai_thinking = False
@@ -1443,6 +2088,36 @@ class WorldSimulation:
                 kind="event",
             )
 
+        # Eliminar clones pendientes duplicados de esta misma propuesta
+        target_title = self._norm_proposal_text(proposal.title)
+        target_snippet = self._norm_proposal_text(proposal.code_snippet)
+        target_patch = tuple(
+            sorted((k, round(float(v), 2)) for k, v in (proposal.rule_patch or {}).items())
+        )
+        cleaned: List[CodeProposal] = []
+        for p in self.civilization.code_proposals:
+            if p.id == proposal.id or p.status != "approved_pending":
+                cleaned.append(p)
+                continue
+            same_title = bool(target_title) and self._norm_proposal_text(p.title) == target_title
+            same_snippet = (
+                proposal.proposed_change_type == "code_patch"
+                and p.proposed_change_type == "code_patch"
+                and bool(target_snippet)
+                and self._norm_proposal_text(p.code_snippet) == target_snippet
+            )
+            same_rule_patch = (
+                proposal.proposed_change_type == "world_rule"
+                and p.proposed_change_type == "world_rule"
+                and bool(target_patch)
+                and tuple(sorted((k, round(float(v), 2)) for k, v in (p.rule_patch or {}).items()))
+                == target_patch
+            )
+            if same_title or same_snippet or same_rule_patch:
+                continue
+            cleaned.append(p)
+        self.civilization.code_proposals = cleaned
+
         return {
             "ok": True,
             "proposal": proposal.model_dump(),
@@ -1474,10 +2149,10 @@ class WorldSimulation:
         being_id: Optional[str] = None,
         custom_name: Optional[str] = None,
     ) -> Dict[str, Any]:
-        if len(self.zones) >= 15:
+        if len(self.zones) >= 22:
             return {
                 "ok": False,
-                "message": "El mapa alcanzó el máximo de 15 zonas exploradas.",
+                "message": "El mapa alcanzó el máximo de 22 zonas exploradas.",
                 "zone": None,
                 "world_width": self.world_width,
                 "world_height": self.world_height,
@@ -1494,10 +2169,14 @@ class WorldSimulation:
 
         existing_names = {z.name.lower() for z in self.zones}
         unused_pool = [p for p in FRONTIER_ZONE_POOL if p["name"].lower() not in existing_names]
-        template = unused_pool[0] if unused_pool else random.choice(FRONTIER_ZONE_POOL)
+        if unused_pool:
+            template = unused_pool[0]
+        else:
+            ai_zone = await self.ai.name_frontier_zone(founder, self.civilization, self.zones)
+            template = ai_zone or random.choice(FRONTIER_ZONE_POOL)
         zone_name = (custom_name or "").strip() or template["name"]
         if zone_name.lower() in existing_names:
-            zone_name = f"{zone_name} II"
+            zone_name = f"{zone_name} {len(self.zones) + 1}"
 
         new_w, new_h = 210.0, 150.0
         # Alternar expansión hacia el Este o hacia el Sur respetando el tope 2400 x 1600
@@ -1567,10 +2246,22 @@ class WorldSimulation:
 
         if founder and founder.alive:
             founder.target_x, founder.target_y = cx, cy
+            founder.current_action = "explore"
+            founder.action_label = f"Poblando {zone_name}"
             founder.speech = f"¡Fundamos {zone_name} en la frontera!"
             founder.speech_ttl = 7.0
             founder.needs.mood = round(_clamp(founder.needs.mood + 10.0), 1)
             self._add_memory(founder, f"Expandió el mapa y fundó la nueva zona «{zone_name}».", kind="life")
+
+        # Enviar a un compañero explorador/constructor para dar vida inmediata a la nueva zona
+        companions = [b for b in living if founder is None or b.id != founder.id]
+        if companions:
+            comp = random.choice(companions)
+            comp.target_x = round(_clamp(cx + random.uniform(-35.0, 35.0), 35.0, self.world_width - 35.0), 1)
+            comp.target_y = round(_clamp(cy + random.uniform(-25.0, 25.0), 35.0, self.world_height - 35.0), 1)
+            comp.current_action = "explore"
+            comp.action_label = f"Explorando {zone_name}"
+            comp.thought = f"Acompaño a conocer el nuevo distrito {zone_name}."[:120]
 
         self._add_feed(
             f"🗺️ ¡{founder_name} expandió el horizonte ({self.world_width}×{self.world_height}) y fundó «{zone_name}»!",
@@ -1776,6 +2467,7 @@ class WorldSimulation:
 
             if "civilization" in raw:
                 self.civilization = CivilizationState.model_validate(raw["civilization"])
+                self._deduplicate_existing_proposals()
             else:
                 self.civilization = self._initial_civilization()
 
@@ -1787,8 +2479,14 @@ class WorldSimulation:
                 being = Being.model_validate(b_data)
                 being.ai_thinking = False
                 self.beings[being.id] = being
-                self._next_decision_at[being.id] = now + 4.0 + idx * 3.0
-                self._next_wander_at[being.id] = now + random.uniform(3.0, 7.0)
+                self._next_decision_at[being.id] = now + 1.5 + idx * 1.2
+                self._next_wander_at[being.id] = now + random.uniform(1.2, 3.2)
+
+            self._last_council_at = now - 75.0
+            self._last_auto_expand_at = now - 45.0
+            self._last_auto_research_at = now - 35.0
+            self._last_auto_plugin_at = now - 60.0
+            self._last_world_cycle_at = now - 35.0
 
             self.feed = [FeedItem.model_validate(f) for f in raw.get("feed", [])]
             if not self.beings:

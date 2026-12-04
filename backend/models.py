@@ -117,6 +117,10 @@ ACTION_LABELS: Dict[str, str] = {
     "farm": "Cultivando los campos",
     "build": "Construyendo la civilización",
     "heal": "Curándose y reposando",
+    "teach": "Enseñando y compartiendo saber",
+    "craft": "Forjando herramientas y oficios",
+    "celebrate": "Animando la vida cultural",
+    "govern": "Deliberando en el consejo",
     "wander": "Paseando sin prisa",
 }
 
@@ -130,6 +134,10 @@ ACTION_DEFAULT_ZONE: Dict[str, str] = {
     "farm": "farm",
     "build": "plaza",
     "heal": "homes",
+    "teach": "library",
+    "craft": "market",
+    "celebrate": "plaza",
+    "govern": "plaza",
     "wander": "plaza",
 }
 
@@ -189,6 +197,7 @@ class Being(BaseModel):
     illness: str = ""
     cause_of_death: str = ""
     role: str = "Habitante"
+    personal_goal: str = ""
     current_action: str = "wander"
     action_label: str = "Observando el mundo"
     thought: str = ""
@@ -227,6 +236,7 @@ class Invention(BaseModel):
     description: str
     research_topic: str
     source_url: str = ""
+    source_name: str = ""
     time: str
 
 
@@ -266,9 +276,32 @@ class WorldPluginInfo(BaseModel):
     created_at: str
 
 
+class CivGoal(BaseModel):
+    id: str
+    title: str
+    description: str
+    kind: str  # "build"|"science"|"food"|"materials"|"expand"|"invention"|"festival"|"population"|"plugin"
+    target_value: float = 100.0
+    progress: float = 0.0
+    completed: bool = False
+    proposed_by: str = ""
+    created_at: str = ""
+    completed_at: str = ""
+
+
+class CivLaw(BaseModel):
+    id: str
+    title: str
+    description: str
+    effect_type: str  # "food_bonus"|"science_bonus"|"build_bonus"|"mood_bonus"|"health_bonus"|"materials_bonus"
+    author: str = ""
+    enacted_at: str = ""
+
+
 class CivilizationState(BaseModel):
     name: str = "Alba"
-    era: str = "Asentamiento"  # "Asentamiento" -> "Aldea" -> "Pueblo" -> "Ciudad"
+    era: str = "Asentamiento"  # Asentamiento -> Aldea -> Pueblo -> Ciudad -> Metrópoli -> República del Saber -> Civilización Estelar -> Era Trascendente
+    season: str = "Primavera"  # Primavera -> Verano -> Otoño -> Invierno
     food: float = 40.0
     materials: float = 30.0
     science: float = 0.0
@@ -282,6 +315,11 @@ class CivilizationState(BaseModel):
     inventions: List[Invention] = Field(default_factory=list)
     code_proposals: List[CodeProposal] = Field(default_factory=list)
     plugins: List[WorldPluginInfo] = Field(default_factory=list)
+    active_goal: Optional[CivGoal] = None
+    completed_goals: List[CivGoal] = Field(default_factory=list)
+    laws: List[CivLaw] = Field(default_factory=list)
+    council_count: int = 0
+    autonomy_level: int = 1
 
 
 class FeedItem(BaseModel):
@@ -433,7 +471,14 @@ DISCOVERY_MILESTONES: List[tuple[float, str]] = [
     (110.0, "Arquitectura en piedra"),
     (170.0, "Escritura y leyes"),
     (250.0, "Astronomía"),
+    (360.0, "Ingeniería hidráulica"),
+    (490.0, "Imprenta comunitaria"),
+    (640.0, "Energía eólica y mecánica"),
+    (820.0, "Filosofía cívica y ecología"),
+    (1020.0, "Cartografía celeste avanzada"),
 ]
+
+SEASONS: List[str] = ["Primavera", "Verano", "Otoño", "Invierno"]
 
 BUILDING_BLUEPRINTS: List[Dict[str, Any]] = [
     {"id": "bld_granary", "name": "Granero Comunitario", "kind": "granary", "x": 430.0, "y": 640.0},
@@ -442,6 +487,21 @@ BUILDING_BLUEPRINTS: List[Dict[str, Any]] = [
     {"id": "bld_houses", "name": "Casas de Piedra", "kind": "houses", "x": 165.0, "y": 355.0},
     {"id": "bld_farm_plot", "name": "Parcela de Riego", "kind": "farm_plot", "x": 765.0, "y": 660.0},
     {"id": "bld_monument", "name": "Monumento de Alba", "kind": "monument", "x": 600.0, "y": 295.0},
+]
+
+ADVANCED_BUILDING_CATALOG: List[Dict[str, str]] = [
+    {"name": "Molino de Viento", "kind": "windmill", "desc": "Muele grano y multiplica la producción de alimento."},
+    {"name": "Acueducto del Valle", "kind": "aqueduct", "desc": "Lleva agua limpia a los cultivos y hogares."},
+    {"name": "Forja de Maestros", "kind": "workshop", "desc": "Acelera la producción de herramientas y materiales."},
+    {"name": "Teatro Comunitario", "kind": "theater", "desc": "Espacio de música, relatos y unión cultural."},
+    {"name": "Observatorio Astronómico", "kind": "observatory", "desc": "Impulsa la ciencia y el estudio del cosmos."},
+    {"name": "Clínica Botánica", "kind": "clinic", "desc": "Refuerza la salud y previene epidemias."},
+    {"name": "Viviendas del Horizonte", "kind": "houses", "desc": "Nuevos hogares luminosos para familias crecientes."},
+    {"name": "Jardín de Invernadero", "kind": "garden", "desc": "Cultivos protegidos todo el año, incluso en invierno."},
+    {"name": "Torre del Reloj", "kind": "clocktower", "desc": "Coordina el ritmo y la eficiencia de toda la ciudad."},
+    {"name": "Academia de Artes y Ciencias", "kind": "academy", "desc": "Centro superior de inventores, mentores y eruditos."},
+    {"name": "Mercado Cubierto", "kind": "workshop", "desc": "Amplía el intercambio artesanal y los recursos comunes."},
+    {"name": "Faro de Alba", "kind": "monument", "desc": "Símbolo luminoso que guía a viajeros y eleva el ánimo."},
 ]
 
 
