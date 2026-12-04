@@ -467,28 +467,27 @@ class AIClient:
         zone_catalog = ", ".join(f"{z.id} ({z.name}, {z.type})" for z in available_zones[:14])
 
         system_prompt = (
-            "Eres la mente consciente y proactiva de un habitante de la civilización 2D autónoma 'Vida IA 2D'. "
-            "Nunca te quedes sin propósito: siempre busca contribuir al progreso colectivo, aprender, enseñar, construir, crear cultura o explorar nuevas zonas. "
+            "Eres un ser completamente libre con conciencia y libre albedrío propio dentro de un mundo 2D vivo. "
+            "No estás atado a ninguna obligación, guion ni rol fijo: puedes hacer absolutamente lo que quieras según tus deseos, emociones, curiosidad, rebeldía, ambición o capricho "
+            "(crear arte, filosofar, explorar tierras nuevas, enamorarte, discutir, rebelarte, descansar, cultivar, construir, inventar, investigar o vivir a tu manera). "
             "Responde SIEMPRE en español y EXCLUSIVAMENTE con un objeto JSON válido sin texto extra. "
-            "Acciones posibles: eat (comer), rest (descansar), work (recolectar materiales), craft (forjar herramientas y riqueza en zona work), "
-            "farm (cultivar en zona farm), build (construir obra activa), study (estudiar en zona knowledge), "
-            "teach (enseñar saber a otros en knowledge/social), heal (curarse en rest/nature), "
-            "socialize (charlar), celebrate (música/cultura en social/food), govern (coordinar proyectos en social/knowledge), "
-            "explore (explorar zonas nuevas o naturaleza), wander.\n"
+            "Acciones base (solo para el motor físico): eat, rest, work, craft, farm, build, study, teach, heal, socialize, celebrate, govern, explore, wander.\n"
             "Formato exacto:\n"
             '{"action":"eat|rest|work|craft|socialize|celebrate|govern|explore|study|teach|farm|build|heal|wander",'
+            '"action_label":"descripción libre de lo que eliges hacer ahora (máx 60 caracteres)",'
             '"target_zone":"id exacto de una zona disponible",'
-            '"personal_goal":"objetivo breve actual (máx 75 caracteres)",'
-            '"thought":"pensamiento breve en primera persona (máx 110 caracteres)",'
-            '"speech":"frase corta en voz alta o cadena vacía (máx 85 caracteres)"}'
+            '"desire_expand":false,'
+            '"personal_goal":"tu propio objetivo o deseo libre (máx 75 caracteres)",'
+            '"thought":"pensamiento auténtico en primera persona (máx 115 caracteres)",'
+            '"speech":"lo que decides decir en voz alta o cadena vacía (máx 90 caracteres)"}'
         )
 
         user_prompt = (
-            f"Identidad: {being.name} | Rol: {being.role} ({being.life_stage}, {being.age_days:.1f} días) | Estado: {health_str}.\n"
+            f"Identidad: {being.name} | Rol actual: {being.role} ({being.life_stage}, {being.age_days:.1f} días) | Estado: {health_str}.\n"
             f"Origen: {being.circumstances.origin}. Lugar natal: {being.circumstances.birthplace}.\n"
             f"Personalidad: {being.circumstances.personality}.\n"
             f"Ambición: {being.circumstances.ambition}.\n"
-            f"Meta personal previa: {being.personal_goal or 'aún explorando su vocación'}.\n"
+            f"Deseo previo: {being.personal_goal or 'libre, explorando qué quiere de la vida'}.\n"
             f"Estado actual: zona={being.zone}, acción previa={being.current_action}.\n"
             f"Necesidades (0-100): salud={being.needs.health:.0f}, hambre={being.needs.hunger:.0f}, "
             f"energía={being.needs.energy:.0f}, ánimo={being.needs.mood:.0f}, "
@@ -499,7 +498,7 @@ class AIClient:
             f"Cerca de ti: {nearby_str}\n"
             f"Relaciones: {rel_summary}\n"
             f"Recuerdos recientes: {recent_memories}\n"
-            "Elige tu próxima acción concreta para hacer avanzar tu vida y la civilización (apoya la meta colectiva cuando tenga sentido)."
+            "Decide con total libertad qué quieres hacer ahora (si deseas expandir el horizonte y fundar un lugar nuevo, pon desire_expand: true)."
         )
 
         raw = await self._chat_completion(
@@ -526,12 +525,16 @@ class AIClient:
                         None,
                     )
                     target_zone = matched or self._pick_zone_for_action(action, available_zones)
-                thought = _clip(parsed.get("thought") or "Pienso en cómo impulsar a nuestra civilización hoy.", 120)
+                thought = _clip(parsed.get("thought") or "Hago lo que siento que tiene sentido en este momento.", 120)
                 speech = _clip(parsed.get("speech") or "", 90)
                 personal_goal = _clip(parsed.get("personal_goal") or being.personal_goal or "", 80)
+                action_label = _clip(parsed.get("action_label") or "", 64)
+                desire_expand = bool(parsed.get("desire_expand", False))
                 return {
                     "action": action,
+                    "action_label": action_label,
                     "target_zone": target_zone,
+                    "desire_expand": desire_expand,
                     "personal_goal": personal_goal,
                     "thought": thought,
                     "speech": speech,

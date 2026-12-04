@@ -1450,12 +1450,16 @@ class WorldSimulation:
             ai_source = result.get("ai_source", "fallback")
 
             being.current_action = action
-            being.action_label = ACTION_LABELS.get(action, "Viviendo su día")
+            being.action_label = result.get("action_label") or ACTION_LABELS.get(action, "Viviendo a su manera")
             being.thought = thought
             if personal_goal:
                 being.personal_goal = personal_goal
             being.ai_source = ai_source
             self._record_role_experience(being, action)
+
+            if result.get("desire_expand") and (time.monotonic() - self._last_auto_expand_at) >= 45.0:
+                self._last_auto_expand_at = time.monotonic()
+                self._spawn_bg_task(self.expand_map_with_new_zone(being_id=being.id))
 
             if speech:
                 being.speech = speech
@@ -2149,15 +2153,6 @@ class WorldSimulation:
         being_id: Optional[str] = None,
         custom_name: Optional[str] = None,
     ) -> Dict[str, Any]:
-        if len(self.zones) >= 60:
-            return {
-                "ok": False,
-                "message": "El mapa alcanzó el máximo de 60 zonas exploradas.",
-                "zone": None,
-                "world_width": self.world_width,
-                "world_height": self.world_height,
-            }
-
         living = self._living_beings()
         founder: Optional[Being] = None
         if being_id:
@@ -2179,17 +2174,15 @@ class WorldSimulation:
             zone_name = f"{zone_name} {len(self.zones) + 1}"
 
         new_w, new_h = 210.0, 150.0
-        # Alternar expansión hacia el Este o hacia el Sur respetando el tope 6000 x 4000
-        expand_east = (self.world_width < 6000) and (
-            self.world_width / 6000.0 <= self.world_height / 4000.0 or self.world_height >= 4000
-        )
+        # Expansión libre sin tope artificial: alterna hacia el Este o hacia el Sur manteniendo proporción 3:2
+        expand_east = (self.world_width / 3.0) <= (self.world_height / 2.0)
 
         cx, cy = 0.0, 0.0
         placed = False
 
-        if expand_east and self.world_width < 6000:
+        if expand_east:
             old_w = self.world_width
-            self.world_width = min(6000, self.world_width + 280)
+            self.world_width = self.world_width + 280
             cand_x = old_w + (self.world_width - old_w) / 2.0
             for _ in range(16):
                 cand_y = round(random.uniform(130.0, self.world_height - 130.0), 1)
@@ -2200,9 +2193,9 @@ class WorldSimulation:
             if not placed:
                 cx, cy = round(cand_x, 1), round(self.world_height / 2.0, 1)
                 placed = True
-        elif self.world_height < 4000:
+        else:
             old_h = self.world_height
-            self.world_height = min(4000, self.world_height + 280)
+            self.world_height = self.world_height + 280
             cand_y = old_h + (self.world_height - old_h) / 2.0
             for _ in range(16):
                 cand_x = round(random.uniform(150.0, self.world_width - 150.0), 1)
