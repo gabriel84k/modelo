@@ -155,7 +155,8 @@ export class WorldRenderer {
 
   zoomAt(factor, canvasCssX, canvasCssY) {
     const prevZoom = this.zoom;
-    const nextZoom = clamp(prevZoom * factor, 0.25, 4.0);
+    const maxZoom = Math.max(8.0, 2.8 / Math.max(0.02, this.baseScale));
+    const nextZoom = clamp(prevZoom * factor, 0.5, maxZoom);
     if (Math.abs(nextZoom - prevZoom) < 0.0001) return this.zoom;
 
     const wx = (canvasCssX - (this.baseOffsetX + this.panX)) / (this.baseScale * prevZoom);
@@ -172,13 +173,35 @@ export class WorldRenderer {
   zoomIn() {
     const cssW = this.canvas.width / this.dpr;
     const cssH = this.canvas.height / this.dpr;
-    return this.zoomAt(1.22, cssW / 2, cssH / 2);
+    return this.zoomAt(1.38, cssW / 2, cssH / 2);
   }
 
   zoomOut() {
     const cssW = this.canvas.width / this.dpr;
     const cssH = this.canvas.height / this.dpr;
-    return this.zoomAt(1 / 1.22, cssW / 2, cssH / 2);
+    return this.zoomAt(1 / 1.38, cssW / 2, cssH / 2);
+  }
+
+  focusOn(worldX, worldY, desiredScale = 1.15) {
+    const cssW = this.canvas.width / this.dpr;
+    const cssH = this.canvas.height / this.dpr;
+    const maxZoom = Math.max(8.0, 2.8 / Math.max(0.02, this.baseScale));
+    const targetZoom = clamp(
+      Math.max(this.zoom, desiredScale / Math.max(0.02, this.baseScale)),
+      1.0,
+      maxZoom
+    );
+    this.zoom = targetZoom;
+    this.panX = cssW / 2 - this.baseOffsetX - worldX * this.baseScale * this.zoom;
+    this.panY = cssH / 2 - this.baseOffsetY - worldY * this.baseScale * this.zoom;
+    this._clampPan();
+    this._syncTransform();
+    return this.zoom;
+  }
+
+  _charScale() {
+    // Mantiene a los muñequitos legibles y visibles incluso en celulares o mapas muy expandidos
+    return clamp(0.85 / Math.max(0.18, this.scale), 1.0, 2.35);
   }
 
   resetView() {
@@ -271,11 +294,13 @@ export class WorldRenderer {
       return vb.y - va.y;
     });
 
+    const hitR = Math.max(26, 30 / Math.max(0.2, this.scale));
+    const hitR2 = hitR * hitR;
     for (const being of sorted) {
       const vis = this.beingVisuals.get(being.id) || being;
       const dx = wx - vis.x;
       const dy = wy - (vis.y - 12);
-      if (dx * dx + dy * dy <= 24 * 24) {
+      if (dx * dx + dy * dy <= hitR2) {
         return being;
       }
     }
@@ -1552,10 +1577,13 @@ export class WorldRenderer {
     const isSelected = being.id === this.selectedId;
     const isHovered = being.id === this.hoveredId;
 
+    const cScale = this._charScale();
+
     // Respectful memorial tombstone if deceased
     if (being.alive === false) {
       ctx.save();
       ctx.translate(x, y);
+      if (cScale !== 1) ctx.scale(cScale, cScale);
 
       if (isSelected) {
         ctx.strokeStyle = "#94a3b8";
@@ -1620,6 +1648,7 @@ export class WorldRenderer {
 
     ctx.save();
     ctx.translate(x, y);
+    if (cScale !== 1) ctx.scale(cScale, cScale);
 
     // Sickness fever aura
     if (being.is_sick) {

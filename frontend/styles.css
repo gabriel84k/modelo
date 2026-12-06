@@ -2422,3 +2422,18 @@ body.map-expanded .stage-column {
     grid-template-columns: 1fr;
   }
 }
+
+/* === Mejoras táctiles y de zoom en celulares === */
+#world-canvas {
+  touch-action: none;
+}
+@media (max-width: 900px) {
+  .canvas-stage {
+    min-height: 52vh;
+  }
+  .cam-btn {
+    height: 36px;
+    min-width: 36px;
+    font-size: 15px;
+  }
+}

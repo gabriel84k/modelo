@@ -1033,6 +1033,9 @@ function selectBeing(id) {
 
   const being = (state.snapshot?.beings || []).find((b) => b.id === id);
   if (being) {
+    if (typeof being.x === "number" && typeof being.y === "number") {
+      renderer.focusOn(being.x, being.y, 1.2);
+    }
     renderInspector(being);
   }
 }
@@ -1281,6 +1284,87 @@ els.btnZoomReset.addEventListener("click", () => renderer.resetView());
 $("btn-map-fullscreen")?.addEventListener("click", () => {
   document.body.classList.toggle("map-expanded");
   setTimeout(() => renderer.resize(), 60);
+});
+
+// --- Mobile Touch Gestures (1-finger Pan / Tap & 2-finger Pinch-to-Zoom) ---
+const touchState = {
+  mode: "none",
+  startX: 0,
+  startY: 0,
+  lastX: 0,
+  lastY: 0,
+  moved: false,
+  lastPinchDist: 0,
+};
+
+els.canvas.addEventListener(
+  "touchstart",
+  (e) => {
+    if (e.touches.length === 1) {
+      const t = e.touches[0];
+      touchState.mode = "pan";
+      touchState.moved = false;
+      touchState.startX = t.clientX;
+      touchState.startY = t.clientY;
+      touchState.lastX = t.clientX;
+      touchState.lastY = t.clientY;
+    } else if (e.touches.length === 2) {
+      e.preventDefault();
+      touchState.mode = "pinch";
+      touchState.moved = true;
+      const [t1, t2] = e.touches;
+      touchState.lastPinchDist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+    }
+  },
+  { passive: false }
+);
+
+els.canvas.addEventListener(
+  "touchmove",
+  (e) => {
+    if (touchState.mode === "pan" && e.touches.length === 1) {
+      e.preventDefault();
+      const t = e.touches[0];
+      const dx = t.clientX - touchState.lastX;
+      const dy = t.clientY - touchState.lastY;
+      touchState.lastX = t.clientX;
+      touchState.lastY = t.clientY;
+      if (!touchState.moved && Math.hypot(t.clientX - touchState.startX, t.clientY - touchState.startY) > 6) {
+        touchState.moved = true;
+      }
+      if (touchState.moved) {
+        renderer.panBy(dx, dy);
+      }
+    } else if (touchState.mode === "pinch" && e.touches.length === 2) {
+      e.preventDefault();
+      const [t1, t2] = e.touches;
+      const dist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+      if (touchState.lastPinchDist > 0 && dist > 0) {
+        const rect = els.canvas.getBoundingClientRect();
+        const midX = (t1.clientX + t2.clientX) / 2 - rect.left;
+        const midY = (t1.clientY + t2.clientY) / 2 - rect.top;
+        renderer.zoomAt(dist / touchState.lastPinchDist, midX, midY);
+      }
+      touchState.lastPinchDist = dist;
+    }
+  },
+  { passive: false }
+);
+
+els.canvas.addEventListener("touchend", (e) => {
+  if (touchState.mode === "pan" && !touchState.moved && e.changedTouches.length === 1) {
+    const t = e.changedTouches[0];
+    const rect = els.canvas.getBoundingClientRect();
+    const being = renderer.getBeingAt(t.clientX - rect.left, t.clientY - rect.top);
+    if (being) {
+      selectBeing(being.id);
+      renderer.focusOn(being.x, being.y, 1.15);
+    }
+  }
+  if (e.touches.length === 0) {
+    touchState.mode = "none";
+    touchState.lastPinchDist = 0;
+  }
 });
 
 els.canvas.addEventListener("mousemove", (e) => {
