@@ -1355,10 +1355,15 @@ els.canvas.addEventListener("touchend", (e) => {
   if (touchState.mode === "pan" && !touchState.moved && e.changedTouches.length === 1) {
     const t = e.changedTouches[0];
     const rect = els.canvas.getBoundingClientRect();
-    const being = renderer.getBeingAt(t.clientX - rect.left, t.clientY - rect.top);
+    const cx = t.clientX - rect.left;
+    const cy = t.clientY - rect.top;
+    const being = renderer.getBeingAt(cx, cy);
     if (being) {
       selectBeing(being.id);
       renderer.focusOn(being.x, being.y, 1.15);
+    } else {
+      const struct = renderer.getStructureAt(cx, cy);
+      if (struct) openStructurePopup(struct);
     }
   }
   if (e.touches.length === 0) {
@@ -1429,7 +1434,212 @@ els.canvas.addEventListener("click", (e) => {
   const being = renderer.getBeingAt(cx, cy);
   if (being) {
     selectBeing(being.id);
+    return;
   }
+  const struct = renderer.getStructureAt(cx, cy);
+  if (struct) {
+    openStructurePopup(struct);
+  }
+});
+
+// --- Structure / Building Info Popup with Custom 2D SVG Artwork ---
+const STRUCTURE_INFO = {
+  houses: {
+    icon: "🏠",
+    benefit: "Abrigo contra el frío, recuperación de energía y crecimiento familiar.",
+    desc: "Viviendas cálidas construidas por los habitantes para descansar, protegerse de tormentas e inviernos y formar nuevas familias.",
+  },
+  rest: {
+    icon: "🏡",
+    benefit: "Recupera energía y salud rápidamente; refugio en noches e inviernos.",
+    desc: "Zona residencial donde los muñequitos duermen, reponen fuerzas y comparten la vida hogareña.",
+  },
+  granary: {
+    icon: "🌾",
+    benefit: "+35% de rendimiento agrícola y reservas de alimento para el invierno.",
+    desc: "Almacén comunitario de granos y cosechas que protege a la civilización contra hambrunas.",
+  },
+  infirmary: {
+    icon: "🏥",
+    benefit: "Acelera la curación de enfermedades y reduce la mortalidad.",
+    desc: "Centro de cuidados y medicina herbal donde los habitantes enfermos recuperan su salud.",
+  },
+  school: {
+    icon: "🏫",
+    benefit: "+35% velocidad de investigación científica y formación de jóvenes.",
+    desc: "Casa de estudios donde se transmiten conocimientos y se impulsan nuevos descubrimientos.",
+  },
+  knowledge: {
+    icon: "📚",
+    benefit: "Aumenta conocimiento, ciencia, lectura de libros ancestrales e investigación web.",
+    desc: "Templo del saber donde los eruditos leen los testamentos de sus ancestros, investigan en internet y estudian el código del universo.",
+  },
+  monument: {
+    icon: "🗿",
+    benefit: "Eleva el ánimo colectivo y simboliza la evolución cultural de la era.",
+    desc: "Obra monumental levantada en honor a la historia, los descubrimientos y los fundadores de la civilización.",
+  },
+  farm: {
+    icon: "🌱",
+    benefit: "Produce trigo y comida comunitaria (se detiene en invierno duro).",
+    desc: "Tierras fértiles labradas por agricultores para sostener a toda la población.",
+  },
+  farm_plot: {
+    icon: "🚜",
+    benefit: "Expande la producción agrícola y el suministro de trigo.",
+    desc: "Parcela de cultivo adicional construida para multiplicar las cosechas del pueblo.",
+  },
+  work: {
+    icon: "⚒️",
+    benefit: "Genera materiales de construcción, madera, herramientas y riqueza.",
+    desc: "Centro productivo y comercial donde se reúnen materiales, se forjan herramientas y se intercambian bienes.",
+  },
+  food: {
+    icon: "🍲",
+    benefit: "Calma el hambre, hornea pan con trigo y eleva el ánimo social.",
+    desc: "Punto de encuentro gastronómico donde se comparte comida caliente y buenas charlas.",
+  },
+  nature: {
+    icon: "🌲",
+    benefit: "Provee madera, leña, hierbas medicinales y alberga fauna silvestre.",
+    desc: "Entorno natural de árboles, lago, ciervos, aves y peces que sostiene el ecosistema del mundo.",
+  },
+  social: {
+    icon: "⛲",
+    benefit: "Fomenta amistades, celebraciones, consejos y votaciones.",
+    desc: "Corazón social de la civilización donde se reúnen los habitantes a debatir, votar y celebrar.",
+  },
+};
+
+function buildStructureSvg(kind, accent = "#38bdf8", completed = true) {
+  const k = (kind || "houses").toLowerCase();
+  const sky = `<defs><linearGradient id="stSky" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1e3a5f"/><stop offset="100%" stop-color="#0f172a"/></linearGradient></defs><rect width="420" height="156" fill="url(#stSky)"/><circle cx="365" cy="34" r="16" fill="#fde68a" opacity="0.85"/><rect x="0" y="112" width="420" height="44" fill="#2d4f38"/>`;
+  let art = "";
+  if (!completed) {
+    art = `<rect x="135" y="64" width="150" height="58" fill="#475569" stroke="#cbd5e1" stroke-dasharray="6 4" stroke-width="2" rx="4"/>
+      <line x1="150" y1="50" x2="150" y2="122" stroke="#d97706" stroke-width="4"/>
+      <line x1="270" y1="50" x2="270" y2="122" stroke="#d97706" stroke-width="4"/>
+      <line x1="142" y1="74" x2="278" y2="74" stroke="#f59e0b" stroke-width="3"/>
+      <line x1="142" y1="98" x2="278" y2="98" stroke="#f59e0b" stroke-width="3"/>
+      <text x="210" y="92" fill="#fde68a" font-size="13" font-weight="700" text-anchor="middle">🏗️ EN CONSTRUCCIÓN</text>`;
+  } else if (k === "houses" || k === "rest") {
+    art = `<rect x="145" y="66" width="130" height="56" rx="4" fill="#e2d5c3" stroke="#78350f" stroke-width="2"/>
+      <polygon points="132,68 210,24 288,68" fill="#b45309" stroke="#78350f" stroke-width="2"/>
+      <rect x="242" y="32" width="16" height="26" fill="#7c2d12"/>
+      <circle cx="252" cy="22" r="6" fill="#cbd5e1" opacity="0.65"/><circle cx="260" cy="13" r="8" fill="#cbd5e1" opacity="0.45"/>
+      <rect x="196" y="88" width="28" height="34" rx="3" fill="#78350f"/>
+      <rect x="160" y="80" width="22" height="20" rx="2" fill="#fde047" stroke="#78350f" stroke-width="1.5"/>
+      <rect x="238" y="80" width="22" height="20" rx="2" fill="#fde047" stroke="#78350f" stroke-width="1.5"/>`;
+  } else if (k === "infirmary") {
+    art = `<rect x="140" y="58" width="140" height="64" rx="6" fill="#f8fafc" stroke="#94a3b8" stroke-width="2"/>
+      <polygon points="130,60 210,26 290,60" fill="#0ea5e9"/>
+      <rect x="202" y="68" width="16" height="34" rx="2" fill="#ef4444"/>
+      <rect x="193" y="77" width="34" height="16" rx="2" fill="#ef4444"/>`;
+  } else if (k === "granary" || k === "farm" || k === "farm_plot") {
+    art = `<rect x="148" y="64" width="124" height="58" rx="4" fill="#d97706" stroke="#78350f" stroke-width="2"/>
+      <path d="M140 66 Q210 18 280 66 Z" fill="#92400e"/>
+      <rect x="192" y="84" width="36" height="38" fill="#451a03"/>
+      <line x1="60" y1="126" x2="360" y2="126" stroke="#facc15" stroke-width="4" stroke-dasharray="10 8"/>
+      <line x1="75" y1="138" x2="345" y2="138" stroke="#eab308" stroke-width="4" stroke-dasharray="10 8"/>`;
+  } else if (k === "school" || k === "knowledge") {
+    art = `<rect x="132" y="62" width="156" height="60" fill="#cbd5e1" stroke="#475569" stroke-width="2"/>
+      <polygon points="122,64 210,24 298,64" fill="#3b82f6"/>
+      <rect x="148" y="68" width="12" height="52" fill="#f8fafc"/><rect x="180" y="68" width="12" height="52" fill="#f8fafc"/>
+      <rect x="228" y="68" width="12" height="52" fill="#f8fafc"/><rect x="260" y="68" width="12" height="52" fill="#f8fafc"/>
+      <rect x="198" y="86" width="24" height="36" fill="#1e293b"/>`;
+  } else if (k === "nature") {
+    art = `<ellipse cx="265" cy="128" rx="85" ry="18" fill="#38bdf8" opacity="0.8"/>
+      <rect x="118" y="84" width="12" height="34" fill="#78350f"/><circle cx="124" cy="68" r="24" fill="#22c55e"/>
+      <rect x="166" y="76" width="14" height="40" fill="#78350f"/><circle cx="173" cy="56" r="28" fill="#16a34a"/>
+      <rect x="322" y="82" width="12" height="34" fill="#78350f"/><circle cx="328" cy="64" r="24" fill="#15803d"/>`;
+  } else if (k === "social") {
+    art = `<ellipse cx="210" cy="112" rx="76" ry="20" fill="#cbd5e1" stroke="#64748b" stroke-width="2"/>
+      <ellipse cx="210" cy="110" rx="58" ry="13" fill="#38bdf8"/>
+      <rect x="204" y="76" width="12" height="34" fill="#94a3b8"/>
+      <path d="M210 76 Q192 54 182 88 M210 76 Q228 54 238 88" stroke="#bae6fd" stroke-width="3" fill="none"/>`;
+  } else {
+    art = `<rect x="145" y="64" width="130" height="58" rx="6" fill="${accent}" opacity="0.9" stroke="#f8fafc" stroke-width="2"/>
+      <polygon points="134,66 210,28 286,66" fill="#334155" stroke="#94a3b8" stroke-width="2"/>
+      <rect x="195" y="86" width="30" height="36" rx="3" fill="#0f172a"/>`;
+  }
+  return `<svg viewBox="0 0 420 156" xmlns="http://www.w3.org/2000/svg">${sky}${art}</svg>`;
+}
+
+function openStructurePopup(hit) {
+  const modal = $("modal-structure");
+  if (!modal || !hit?.data) return;
+  const isBld = hit.category === "building";
+  const d = hit.data;
+  const kind = isBld ? d.kind : d.type;
+  const info = STRUCTURE_INFO[kind] || STRUCTURE_INFO.houses;
+
+  $("structure-title").textContent = `${info.icon} ${d.name || "Construcción"}`;
+  $("structure-subtitle").textContent = isBld
+    ? d.completed
+      ? "Construcción completada por la civilización"
+      : `Obra en progreso (${Math.round(d.progress || 0)}%)`
+    : d.is_custom
+      ? `Zona fronteriza fundada por ${d.founded_by || "los exploradores"}`
+      : "Zona principal del mundo";
+
+  $("structure-art").innerHTML = buildStructureSvg(kind, d.color || "#38bdf8", isBld ? Boolean(d.completed) : true);
+
+  const badges = [];
+  if (isBld) {
+    badges.push(`<span class="stage-pill">${d.completed ? "✅ Completada" : "🏗️ En construcción"}</span>`);
+    if (d.built_by) badges.push(`<span class="role-pill">👷 Constructor: ${escapeHtml(d.built_by)}</span>`);
+  } else {
+    badges.push(`<span class="stage-pill">🗺️ Tipo: ${escapeHtml(kind || "zona")}</span>`);
+    if (d.founded_by) badges.push(`<span class="role-pill">🧭 Fundada por ${escapeHtml(d.founded_by)}</span>`);
+  }
+  $("structure-badges").innerHTML = badges.join("");
+  $("structure-desc").textContent = (!isBld && d.description) ? d.description : info.desc;
+
+  const progWrap = $("structure-progress-wrap");
+  if (isBld && !d.completed) {
+    const pct = Math.max(0, Math.min(100, Math.round(d.progress || 0)));
+    progWrap.classList.remove("hidden");
+    $("structure-progress-val").textContent = `${pct}%`;
+    $("structure-progress-bar").style.width = `${pct}%`;
+  } else {
+    progWrap.classList.add("hidden");
+  }
+
+  $("structure-meta").innerHTML = `
+    <div class="structure-meta-box"><span>✨ Beneficio</span><strong>${escapeHtml(info.benefit)}</strong></div>
+    <div class="structure-meta-box"><span>📍 Coordenadas</span><strong>(${Math.round(d.x)}, ${Math.round(d.y)})</strong></div>
+  `;
+
+  // Habitantes actualmente en esta zona / cerca de esta construcción
+  const beings = (state.snapshot?.beings || []).filter((b) => {
+    if (b.alive === false) return false;
+    if (!isBld && b.zone === d.id) return true;
+    return Math.hypot((b.x || 0) - d.x, (b.y || 0) - d.y) <= (isBld ? 120 : Math.max(d.w, d.h) * 0.6);
+  });
+
+  const occEl = $("structure-occupants");
+  if (!beings.length) {
+    occEl.innerHTML = `<span class="empty-hint" style="padding:4px 0;">No hay habitantes aquí en este momento.</span>`;
+  } else {
+    occEl.innerHTML = beings
+      .map(
+        (b) =>
+          `<button type="button" class="occupant-chip" data-occ-id="${escapeHtml(b.id)}">
+            <span>${b.is_sick ? "🤒" : "🙂"}</span>
+            <span>${escapeHtml(b.name)}</span>
+          </button>`
+      )
+      .join("");
+  }
+
+  openModal(modal);
+}
+
+$("structure-occupants")?.addEventListener("click", (e) => {
+  const chip = e.target.closest("[data-occ-id]");
+  if (!chip) return;
+  closeModal($("modal-structure"));
+  selectBeing(chip.dataset.occId);
 });
 
 // --- UI Event Listeners ---

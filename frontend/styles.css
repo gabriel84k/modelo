@@ -2437,3 +2437,88 @@ body.map-expanded .stage-column {
     font-size: 15px;
   }
 }
+
+/* === Popup de Construcciones y Zonas === */
+.structure-modal-card {
+  max-width: 470px;
+}
+.structure-art-banner {
+  width: 100%;
+  height: 156px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  margin-bottom: 12px;
+  background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.structure-art-banner svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.structure-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.structure-desc {
+  font-size: 13px;
+  line-height: 1.5;
+  color: #cbd5e1;
+  margin: 0 0 12px;
+}
+.structure-progress-wrap {
+  margin-bottom: 12px;
+}
+.structure-meta-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.structure-meta-box {
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 8px 10px;
+  font-size: 12px;
+}
+.structure-meta-box span {
+  display: block;
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-bottom: 2px;
+}
+.structure-meta-box strong {
+  color: #f8fafc;
+}
+.structure-occupants-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #cbd5e1;
+  margin-bottom: 6px;
+}
+.structure-occupants {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.occupant-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #e0f2fe;
+  font-size: 12px;
+  cursor: pointer;
+}
+.occupant-chip:hover {
+  background: rgba(56, 189, 248, 0.28);
+}

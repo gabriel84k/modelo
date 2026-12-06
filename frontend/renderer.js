@@ -307,6 +307,34 @@ export class WorldRenderer {
     return null;
   }
 
+  getStructureAt(canvasCssX, canvasCssY) {
+    if (!this.snapshot) return null;
+    const { x: wx, y: wy } = this.screenToWorld(canvasCssX, canvasCssY);
+
+    // 1. Primero comprobar edificios construidos / en obra
+    const buildings = this.snapshot?.civilization?.buildings || [];
+    const hitR = Math.max(36, 34 / Math.max(0.25, this.scale));
+    const hitR2 = hitR * hitR;
+    for (let i = buildings.length - 1; i >= 0; i--) {
+      const b = buildings[i];
+      const dx = wx - b.x;
+      const dy = wy - b.y;
+      if (dx * dx + dy * dy <= hitR2) {
+        return { category: "building", data: b };
+      }
+    }
+
+    // 2. Luego comprobar zonas del mapa (cabañas, mercado, biblioteca, campos, zonas fundadas...)
+    const zones = this._getZones();
+    for (let i = zones.length - 1; i >= 0; i--) {
+      const z = zones[i];
+      if (Math.abs(wx - z.x) <= z.w / 2 && Math.abs(wy - z.y) <= z.h / 2) {
+        return { category: "zone", data: z };
+      }
+    }
+    return null;
+  }
+
   _getZones() {
     const raw = this.snapshot?.zones;
     if (!raw) return DEFAULT_ZONES;

@@ -675,6 +675,38 @@
     </div>
   </div>
 
+  <!-- Modal: Popup de Construcción / Zona -->
+  <div id="modal-structure" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="structure-title">
+    <div class="modal-card structure-modal-card">
+      <div class="modal-header">
+        <div>
+          <h3 id="structure-title">🏠 Construcción</h3>
+          <span id="structure-subtitle" class="modal-sub">Información del lugar</span>
+        </div>
+        <button type="button" class="btn-icon modal-close" data-close="modal-structure" aria-label="Cerrar">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="structure-art" class="structure-art-banner"></div>
+        <div id="structure-badges" class="structure-badges"></div>
+        <p id="structure-desc" class="structure-desc"></p>
+        <div id="structure-progress-wrap" class="structure-progress-wrap hidden">
+          <div class="need-label">
+            <span>Progreso de obra</span>
+            <strong id="structure-progress-val">0%</strong>
+          </div>
+          <div class="need-track">
+            <div id="structure-progress-bar" class="need-fill high" style="width:0%"></div>
+          </div>
+        </div>
+        <div id="structure-meta" class="structure-meta-grid"></div>
+        <div class="structure-occupants-wrap">
+          <div class="structure-occupants-title">👥 Habitantes en este lugar</div>
+          <div id="structure-occupants" class="structure-occupants"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
