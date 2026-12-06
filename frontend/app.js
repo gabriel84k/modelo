@@ -1597,6 +1597,9 @@ els.chatForm.addEventListener("submit", async (e) => {
       state.lastChatKey = "";
       renderInspector(res.being);
     }
+    if (res?.ai_source === "fallback") {
+      showToast("⚠️ Respondió el motor automático (la IA no respondió; revisá 🪲 Errores o Configurar IA).", "info");
+    }
     if (res?.reply) {
       speakBeingReply(res.reply, res.being || being);
     }

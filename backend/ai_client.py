@@ -359,16 +359,21 @@ class AIClient:
 
         async with self._semaphore:
             now = time.monotonic()
-            # Pequeño espaciado entre llamadas de fondo en APIs de internet (el chat directo del usuario tiene prioridad)
+            # Espaciado calmo (3.5s) para tareas de fondo en APIs de internet para reservar cuota ITPM al chat directo
             if self.provider == "internet" and not priority:
                 gap = now - self._last_call_ts
-                if gap < 1.0:
-                    await asyncio.sleep(1.0 - gap)
+                if gap < 3.5:
+                    await asyncio.sleep(3.5 - gap)
 
-            for ep in candidates:
+            # En chat directo del usuario (priority=True), si todos los endpoints están en pausa, forzamos reintento igual
+            available_eps = [
+                ep for ep in candidates
+                if time.monotonic() >= self._endpoint_cooldowns.get(f"{ep['base_url']}|{ep['model']}", 0.0)
+            ]
+            eps_to_try = available_eps if available_eps else (candidates if priority else [])
+
+            for ep in eps_to_try:
                 ep_key = f"{ep['base_url']}|{ep['model']}"
-                if time.monotonic() < self._endpoint_cooldowns.get(ep_key, 0.0):
-                    continue
 
                 # Los modelos con razonamiento interno (gpt-oss, qwen3, gemini-2.5) necesitan margen extra de tokens
                 mod_low = ep["model"].lower()
@@ -475,7 +480,7 @@ class AIClient:
 
         # Si el principal es Groq, aprovechar automáticamente los otros modelos gratis de Groq (cuotas separadas por modelo!)
         if "api.groq.com" in (self.base_url or "") and self.api_key:
-            for alt_groq in ("qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b"):
+            for alt_groq in ("qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b", "allam-2-7b"):
                 if alt_groq != primary_model:
                     add_ep(self.base_url, self.api_key, alt_groq, "groq-alt")
 
