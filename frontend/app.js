@@ -1,4 +1,7 @@
 import { WorldRenderer } from "/static/renderer.js";
+import { AmbientAudioEngine } from "/static/ambient_audio.js";
+
+const ambientAudio = new AmbientAudioEngine();
 
 // --- AI Provider Presets ---
 const AI_PRESETS = {
@@ -133,6 +136,8 @@ const els = {
   civPanelDiscoveries: $("civ-panel-discoveries"),
   civPanelInventions: $("civ-panel-inventions"),
   civPanelUniverse: $("civ-panel-universe"),
+  civPanelNewspaper: $("civ-panel-newspaper"),
+  civPanelLineage: $("civ-panel-lineage"),
   civPanelMemorial: $("civ-panel-memorial"),
   civBuildingsList: $("civ-buildings-list"),
   civAutonomyMeta: $("civ-autonomy-meta"),
@@ -153,6 +158,8 @@ const els = {
   civPluginsCount: $("civ-plugins-count"),
   civPluginsList: $("civ-plugins-list"),
   civProposalsList: $("civ-proposals-list"),
+  civNewspapersList: $("civ-newspapers-list"),
+  civLineageList: $("civ-lineage-list"),
   civMemorialList: $("civ-memorial-list"),
   toggleWebResearch: $("toggle-web-research"),
   toggleSelfEvolution: $("toggle-self-evolution"),
@@ -417,6 +424,12 @@ function applySnapshot(snap) {
     }
     if (Array.isArray(snap.visitor_structures)) {
       cur.visitor_structures = snap.visitor_structures;
+    }
+    if (snap.active_epic_event !== undefined && cur.civilization) {
+      cur.civilization.active_epic_event = snap.active_epic_event;
+    }
+    if (snap.civilization?.active_epic_event !== undefined && cur.civilization) {
+      cur.civilization.active_epic_event = snap.civilization.active_epic_event;
     }
     update3DGameplayHud(cur);
     renderer.setSnapshot(cur);
@@ -956,6 +969,92 @@ function renderCivilizationModal(civ) {
                 <div class="guardian-reason">${escapeHtml(rev.reason || "Evaluado por el Guardián IA.")}</div>
               </div>
               ${actionsHtml}
+            </div>
+          `;
+        })
+        .join("");
+    }
+  }
+
+  // El Eco de Alba (Daily Newspapers)
+  if (els.civNewspapersList) {
+    const papers = c.newspapers || [];
+    if (!papers.length) {
+      els.civNewspapersList.innerHTML = `<div class="empty-hint">Aún no se ha publicado ninguna edición de El Eco de Alba.</div>`;
+    } else {
+      els.civNewspapersList.innerHTML = [...papers]
+        .reverse()
+        .map((p) => {
+          const highlights = (p.highlights || [])
+            .map((h) => `<li>${escapeHtml(h)}</li>`)
+            .join("");
+          return `
+            <article class="newspaper-card">
+              <div class="newspaper-mast">
+                <span>📰 El Eco de Alba</span>
+                <span>Día ${Number(p.day || 1)} · ${escapeHtml(p.season || "")}</span>
+              </div>
+              <div class="newspaper-headline">${escapeHtml(p.headline || "Crónica del Día")}</div>
+              ${highlights ? `<ul class="newspaper-highlights">${highlights}</ul>` : ""}
+              <div class="newspaper-footer">
+                <span>👥 Pob: ${Number(p.population || 0)}</span>
+                <span>🏛️ ${escapeHtml(p.era || "")}</span>
+                ${p.top_visitor ? `<span>🏆 Viajero destacado: ${escapeHtml(p.top_visitor)}</span>` : ""}
+              </div>
+            </article>
+          `;
+        })
+        .join("");
+    }
+  }
+
+  // Linajes (Family Lineage & Legacy)
+  if (els.civLineageList) {
+    const living = (state.snapshot?.beings || []).map((b) => ({
+      name: b.name,
+      origin: b.origin || "",
+      role: b.role || "Habitante",
+      faction: b.faction || "Independiente",
+      alive: b.alive !== false,
+    }));
+    const dead = (c.deceased || []).map((d) => ({
+      name: d.name,
+      origin: d.origin || "",
+      role: d.role || "Ancestro",
+      faction: d.faction || "Independiente",
+      alive: false,
+    }));
+    const allCitizens = [...living, ...dead];
+    const booksByAuthor = new Map();
+    for (const bk of c.books || []) {
+      const a = bk.author || "";
+      if (!a) continue;
+      if (!booksByAuthor.has(a)) booksByAuthor.set(a, []);
+      booksByAuthor.get(a).push(bk.title || "Libro");
+    }
+
+    if (!allCitizens.length) {
+      els.civLineageList.innerHTML = `<div class="empty-hint">No hay linajes registrados aún.</div>`;
+    } else {
+      // Group children with parents ("Hijo/a de X y Y") first, then founders
+      const sorted = [...allCitizens].sort((a, b) => {
+        const aChild = /hijo\/?a?\s+de\s+/i.test(a.origin) ? 0 : 1;
+        const bChild = /hijo\/?a?\s+de\s+/i.test(b.origin) ? 0 : 1;
+        return aChild - bChild;
+      });
+      els.civLineageList.innerHTML = sorted
+        .map((cit) => {
+          const match = cit.origin.match(/hij[oa](?:\/a)?\s+de\s+(.+)/i);
+          const parentLine = match ? `🌱 Descendiente de ${escapeHtml(match[1])}` : "🌟 Fundador / Linaje original";
+          const authored = booksByAuthor.get(cit.name) || [];
+          return `
+            <div class="lineage-card">
+              <div class="lineage-head">
+                <strong>${cit.alive ? "🧑" : "🪦"} ${escapeHtml(cit.name)}</strong>
+                <span class="lineage-meta">${escapeHtml(cit.role)} · ${escapeHtml(cit.faction)}</span>
+              </div>
+              <div class="lineage-parents">${parentLine}</div>
+              ${authored.length ? `<div class="lineage-books">📚 Obras: ${authored.map((t) => `«${escapeHtml(t)}»`).join(", ")}</div>` : ""}
             </div>
           `;
         })
@@ -1958,6 +2057,8 @@ function setCivTab(tab) {
   els.civPanelDiscoveries.classList.toggle("active", tab === "discoveries");
   els.civPanelInventions.classList.toggle("active", tab === "inventions");
   els.civPanelUniverse.classList.toggle("active", tab === "universe");
+  if (els.civPanelNewspaper) els.civPanelNewspaper.classList.toggle("active", tab === "newspaper");
+  if (els.civPanelLineage) els.civPanelLineage.classList.toggle("active", tab === "lineage");
   els.civPanelMemorial.classList.toggle("active", tab === "memorial");
 }
 
@@ -2830,6 +2931,7 @@ async function collectItem3D(col) {
       body: JSON.stringify({ visitor_id: myVisitorId, collectible_id: col.id }),
     });
     if (res?.visitor) update3DGameplayHud(state.snapshot, res.visitor);
+    ambientAudio.playChime(res?.mission_completed ? "mission" : "collect");
     showToast(res?.message || `✨ Recolectaste ${col.label || "un recurso"}`, "success");
     if (res?.mission_completed) {
       showToast(`🏆 ¡Misión completada! ${res.mission_completed}`, "success");
@@ -2885,6 +2987,7 @@ async function buildStructure3D(kind, text = "") {
       }),
     });
     if (res?.visitor) update3DGameplayHud(state.snapshot, res.visitor);
+    ambientAudio.playChime("build");
     $("fp-build-popover")?.classList.add("hidden");
     showToast(res?.message || "🏕️ ¡Estructura construida!", "success");
   } catch (err) {
@@ -2912,6 +3015,13 @@ $("btn-enter-3d")?.addEventListener("click", async () => {
       selfVisitorId: myVisitorId,
       onSyncPos: (x, y, yaw) => {
         sendVisitorPresence(true, x, y, yaw);
+        ambientAudio.update(
+          x,
+          y,
+          state.snapshot?.world_width || 1200,
+          state.snapshot?.world_height || 800,
+          Boolean(world3dInstance?.isNearCampfire?.())
+        );
       },
       onNearestChange: (being) => {
         const bar = $("fp-interact-bar");
@@ -2961,11 +3071,30 @@ $("btn-exit-3d")?.addEventListener("click", async () => {
   $("fp-missions-drawer")?.classList.add("hidden");
   $("fp-visitor-chat-box")?.classList.add("hidden");
   $("fp-build-popover")?.classList.add("hidden");
+  ambientAudio.setEnabled(false);
+  const audioBtn = $("btn-3d-audio");
+  if (audioBtn) audioBtn.textContent = "🔇 Ambiente";
   syncMountUiState("none");
   world3dInstance?.stop();
   world3dInstance = null;
   fpChatTarget = null;
   sendVisitorPresence(false);
+});
+
+$("btn-3d-audio")?.addEventListener("click", () => {
+  const on = ambientAudio.toggle();
+  const btn = $("btn-3d-audio");
+  if (btn) btn.textContent = on ? "🔊 Ambiente" : "🔇 Ambiente";
+  if (on && world3dInstance) {
+    const pos = world3dInstance.getPlayerPos?.() || { x: 600, y: 445 };
+    ambientAudio.update(
+      pos.x,
+      pos.y,
+      state.snapshot?.world_width || 1200,
+      state.snapshot?.world_height || 800,
+      Boolean(world3dInstance.isNearCampfire?.())
+    );
+  }
 });
 
 $("fp-btn-collect")?.addEventListener("click", () => collectItem3D(world3dInstance?.nearestCollectible));
@@ -2999,6 +3128,7 @@ $("fp-btn-donate")?.addEventListener("click", async () => {
       body: JSON.stringify({ visitor_id: myVisitorId, item }),
     });
     if (res?.visitor) update3DGameplayHud(state.snapshot, res.visitor);
+    ambientAudio.playChime("donate");
     showToast(res?.message || "💝 ¡Gracias por donar a la aldea!", "success");
   } catch (err) {
     showToast(err.message, "error");

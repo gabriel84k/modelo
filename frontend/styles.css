@@ -2880,3 +2880,83 @@ body.guest-mode a[href*="/api/civilization/export-wisdom"] {
   grid-template-columns: repeat(2, 1fr);
   gap: 6px;
 }
+.fp-hud-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* === Phase 3: El Eco de Alba (Newspaper) & Linajes === */
+.newspaper-card {
+  background: linear-gradient(180deg, rgba(254, 249, 235, 0.08), rgba(30, 41, 59, 0.72));
+  border: 1px solid rgba(217, 179, 108, 0.35);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.newspaper-mast {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #fde68a;
+  border-bottom: 1px dashed rgba(217, 179, 108, 0.32);
+  padding-bottom: 4px;
+}
+.newspaper-headline {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: #fef3c7;
+  line-height: 1.3;
+}
+.newspaper-highlights {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12.5px;
+  color: #e2e8f0;
+}
+.newspaper-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 11.5px;
+  color: #94a3b8;
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+  padding-top: 6px;
+}
+.lineage-card {
+  background: rgba(30, 41, 59, 0.72);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.lineage-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.lineage-meta {
+  font-size: 11.5px;
+  color: #94a3b8;
+}
+.lineage-parents {
+  font-size: 12px;
+  color: #7dd3fc;
+}
+.lineage-books {
+  font-size: 11.5px;
+  color: #fde68a;
+}

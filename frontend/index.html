@@ -61,6 +61,9 @@
               <button class="event-btn" data-event="abundance">🌟 Abundancia</button>
               <button class="event-btn" data-event="harvest">🌾 Buena cosecha</button>
               <button class="event-btn event-btn-danger" data-event="plague">🦠 Brote de enfermedad</button>
+              <button class="event-btn" data-event="eclipse">🌑 Eclipse Solar</button>
+              <button class="event-btn" data-event="meteor">☄️ Lluvia de Meteoritos</button>
+              <button class="event-btn" data-event="merchant_ship">⛵ Barco Mercante</button>
             </div>
             <div class="popover-divider"></div>
             <form id="custom-event-form" class="custom-event-form">
@@ -551,6 +554,8 @@
           <button type="button" class="civ-tab-btn" data-civ-tab="discoveries">📜 Saberes</button>
           <button type="button" class="civ-tab-btn" data-civ-tab="inventions">💡 Inventos</button>
           <button type="button" class="civ-tab-btn" data-civ-tab="universe">🧬 Código del Mundo</button>
+          <button type="button" class="civ-tab-btn" data-civ-tab="newspaper">📰 El Eco de Alba</button>
+          <button type="button" class="civ-tab-btn" data-civ-tab="lineage">🌳 Linajes</button>
           <button type="button" class="civ-tab-btn" data-civ-tab="memorial">🪦 Memorial</button>
         </div>
 
@@ -648,6 +653,18 @@
             <span>📜 Propuestas de Evolución</span>
           </div>
           <div id="civ-proposals-list" class="civ-list universe-sublist"></div>
+        </div>
+        <div id="civ-panel-newspaper" class="civ-panel">
+          <div class="universe-section-title">
+            <span>📰 El Eco de Alba — Crónica Diaria</span>
+          </div>
+          <div id="civ-newspapers-list" class="civ-list"></div>
+        </div>
+        <div id="civ-panel-lineage" class="civ-panel">
+          <div class="universe-section-title">
+            <span>🌳 Linajes y Legado Familiar</span>
+          </div>
+          <div id="civ-lineage-list" class="civ-list"></div>
         </div>
         <div id="civ-panel-memorial" class="civ-panel">
           <div id="civ-memorial-list" class="civ-list"></div>
@@ -761,7 +778,10 @@
           <button type="button" id="fp-btn-donate" class="btn btn-secondary btn-xs" title="Donar un recurso de tu mochila para ayudar a la aldea">💝 Donar</button>
         </div>
       </div>
-      <button type="button" id="btn-exit-3d" class="btn btn-secondary btn-sm">🗺️ Volver a 2D</button>
+      <div class="fp-hud-right">
+        <button type="button" id="btn-3d-audio" class="btn btn-secondary btn-sm" title="Activar o silenciar sonido ambiental procedural">🔇 Ambiente</button>
+        <button type="button" id="btn-exit-3d" class="btn btn-secondary btn-sm">🗺️ Volver a 2D</button>
+      </div>
     </div>
 
     <!-- Drawer compacto: Misiones, Ranking y Cosméticos 3D -->

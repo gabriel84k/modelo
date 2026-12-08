@@ -556,6 +556,11 @@ export class World3DMode {
     this.weatherMode = "none";
     this.weatherData = [];
     this.lightningFlash = 0;
+    this.activeEpicEvent = "";
+    this._sunCoreMat = null;
+    this._eclipseCorona = null;
+    this._meteors = [];
+    this._merchantShip = null;
 
     // Dynamic world elements (animated each frame)
     this.waterShaderMats = [];
@@ -649,6 +654,11 @@ export class World3DMode {
     this.clouds = [];
     this.weatherPoints = null;
     this.weatherData = [];
+    this.activeEpicEvent = "";
+    this._sunCoreMat = null;
+    this._eclipseCorona = null;
+    this._meteors = [];
+    this._merchantShip = null;
     this.staticSignature = "";
     this._terrainMeta = null;
     this._bridges = [];
@@ -1134,6 +1144,19 @@ export class World3DMode {
     return { x: this.px, y: this.py };
   }
 
+  isNearCampfire() {
+    if (!this.visitorStructureMeshes.size) return false;
+    const p3x = this.px * WORLD_TO_3D;
+    const p3z = this.py * WORLD_TO_3D;
+    for (const mesh of this.visitorStructureMeshes.values()) {
+      if (mesh.userData.kind !== "campfire") continue;
+      if (Math.hypot(mesh.position.x - p3x, mesh.position.z - p3z) < 20.0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   setPlayerMount(mount) {
     const m = mount === "horse" || mount === "boat" ? mount : "none";
     this.playerMount = m;
@@ -1205,16 +1228,70 @@ export class World3DMode {
     this.skyDome.renderOrder = -10;
     this.skyGroup.add(this.skyDome);
 
-    // 3D Sun
+    // 3D Sun + Solar Eclipse Corona
     this.sunMesh = new THREE.Group();
+    this._sunCoreMat = new THREE.MeshBasicMaterial({ color: 0xfff5c0, fog: false });
     const sunCore = new THREE.Mesh(
       new THREE.SphereGeometry(9.5, 16, 14),
-      new THREE.MeshBasicMaterial({ color: 0xfff5c0, fog: false })
+      this._sunCoreMat
     );
     const sunHalo = makeGlowSprite("rgba(253,224,71,0.78)", 128);
     sunHalo.scale.set(50, 50, 1);
-    this.sunMesh.add(sunCore, sunHalo);
+    const corona = new THREE.Mesh(
+      new THREE.TorusGeometry(11.2, 1.35, 10, 32),
+      new THREE.MeshBasicMaterial({ color: 0xfde047, fog: false })
+    );
+    corona.visible = false;
+    this._eclipseCorona = corona;
+    this.sunMesh.add(sunCore, sunHalo, corona);
     this.skyGroup.add(this.sunMesh);
+
+    // 4 Golden Shooting Stars (for "meteor" epic event, zero per-frame allocations)
+    this._meteors = [];
+    const meteorHeadGeo = new THREE.SphereGeometry(0.95, 8, 8);
+    const meteorTailGeo = new THREE.ConeGeometry(0.75, 16.0, 6);
+    meteorTailGeo.rotateX(Math.PI / 2);
+    const meteorMat = new THREE.MeshBasicMaterial({ color: 0xfef08a, fog: false });
+    const meteorTailMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.78, fog: false });
+    for (let i = 0; i < 4; i++) {
+      const mGroup = new THREE.Group();
+      const head = new THREE.Mesh(meteorHeadGeo, meteorMat);
+      const tail = new THREE.Mesh(meteorTailGeo, meteorTailMat);
+      tail.position.z = -8.2;
+      mGroup.add(head, tail);
+      mGroup.visible = false;
+      mGroup.userData = {
+        phase: i * 1.45,
+        speed: 0.28 + i * 0.05,
+        offsetX: (i - 1.5) * 62,
+        offsetZ: (i % 2 === 0 ? -40 : 35),
+      };
+      this.skyGroup.add(mGroup);
+      this._meteors.push(mGroup);
+    }
+
+    // Charming 3D Wooden Merchant Sailboat (for "merchant_ship" epic event in SE Grand Lagoon)
+    const ship = new THREE.Group();
+    const sHull = new THREE.Mesh(this.sharedGeos.capsuleBody, this.sharedMats.boatWood);
+    sHull.rotation.x = Math.PI / 2;
+    sHull.scale.set(3.4, 4.8, 1.5);
+    sHull.position.y = 0.7;
+    const sDeck = new THREE.Mesh(this.sharedGeos.unitBox, this.sharedMats.woodDeck);
+    sDeck.scale.set(2.9, 0.25, 6.2);
+    sDeck.position.y = 1.35;
+    const sMast = new THREE.Mesh(this.sharedGeos.unitCyl, this.sharedMats.woodDark);
+    sMast.scale.set(0.22, 8.2, 0.22);
+    sMast.position.set(0, 5.4, 0.3);
+    const sSail = new THREE.Mesh(this.sharedGeos.unitBox, this.sharedMats.plasterWhite);
+    sSail.scale.set(4.6, 5.2, 0.16);
+    sSail.position.set(0, 5.6, 0.75);
+    const sFlag = new THREE.Mesh(this.sharedGeos.unitBox, this.sharedMats.goldGlow);
+    sFlag.scale.set(1.6, 0.65, 0.08);
+    sFlag.position.set(0.85, 9.2, 0.3);
+    ship.add(sHull, sDeck, sMast, sSail, sFlag);
+    ship.visible = false;
+    this.scene.add(ship);
+    this._merchantShip = ship;
 
     // 3D Moon
     this.moonMesh = new THREE.Group();
@@ -3186,6 +3263,9 @@ export class World3DMode {
     const weatherKey = normalizeWeather(snapshot.weather);
     const season = String(snapshot.civilization?.season || "Primavera").toLowerCase();
     const isWinter = season.includes("invierno");
+    const epic = String(snapshot.civilization?.active_epic_event || "");
+    this.activeEpicEvent = epic;
+    const isEclipse = epic === "eclipse";
 
     let nightFactor = 0;
     if (hour < 5.5 || hour >= 20.5) {
@@ -3211,6 +3291,11 @@ export class World3DMode {
     const zenithCol = dayZenith.clone().lerp(duskZenith, duskFactor * 0.78).lerp(nightZenith, nightFactor);
     const horizonCol = dayHorizon.clone().lerp(duskHorizon, duskFactor * 0.82).lerp(nightHorizon, nightFactor);
 
+    if (isEclipse) {
+      zenithCol.lerp(new THREE.Color(0x0b0e24), 0.82);
+      horizonCol.lerp(new THREE.Color(0x4a2545), 0.72);
+    }
+
     if (this.lightningFlash > 0.05) {
       const flash = Math.min(0.65, this.lightningFlash);
       zenithCol.lerp(new THREE.Color(0xe0f2fe), flash);
@@ -3234,7 +3319,24 @@ export class World3DMode {
 
     if (this.sunMesh) {
       this.sunMesh.position.set(sunX, sunY, sunZ);
-      this.sunMesh.visible = sunY > -18;
+      this.sunMesh.visible = sunY > -18 || isEclipse;
+      if (this._sunCoreMat) {
+        this._sunCoreMat.color.setHex(isEclipse ? 0x05050a : 0xfff5c0);
+      }
+      if (this._eclipseCorona) {
+        this._eclipseCorona.visible = isEclipse;
+        if (isEclipse) this._eclipseCorona.lookAt(this.camera.position);
+      }
+    }
+
+    if (this._merchantShip) {
+      const showShip = epic === "merchant_ship";
+      this._merchantShip.visible = showShip;
+      if (showShip) {
+        const w2d = snapshot.world_width || 1200;
+        const h2d = snapshot.world_height || 800;
+        this._merchantShip.position.set((w2d - 165) * WORLD_TO_3D, WATER_Y + 0.12, (h2d - 115) * WORLD_TO_3D);
+      }
     }
 
     const moonAngle = sunAngle + Math.PI;
@@ -3257,9 +3359,10 @@ export class World3DMode {
       .lerp(new THREE.Color(0x93c5fd), nightFactor);
     this.sunLight.color.copy(sunLightColor);
     const weatherDim = weatherKey === "storm" ? 0.52 : weatherKey === "rain" ? 0.72 : 1.0;
-    this.sunLight.intensity = lerp(1.45, 0.35, nightFactor) * weatherDim + this.lightningFlash * 1.4;
+    const eclipseDim = isEclipse ? 0.22 : 1.0;
+    this.sunLight.intensity = lerp(1.45, 0.35, nightFactor) * weatherDim * eclipseDim + this.lightningFlash * 1.4;
 
-    this.hemiLight.intensity = lerp(0.82, 0.30, nightFactor) * weatherDim;
+    this.hemiLight.intensity = lerp(0.82, 0.30, nightFactor) * weatherDim * (isEclipse ? 0.45 : 1.0);
     this.hemiLight.color.setHex(nightFactor > 0.6 ? 0x1e3a8a : duskFactor > 0.4 ? 0xfdba74 : 0xcceeff);
     this.ambientLight.intensity = lerp(0.24, 0.14, nightFactor);
 
@@ -3803,10 +3906,35 @@ export class World3DMode {
       if (c.position.x > w3 + 50) c.position.x = -50;
     }
 
-    // 2. Twinkling stars
-    if (this.starsPoints && this.starsPoints.material.opacity > 0.02) {
+    // 2. Twinkling stars + Epic Meteors & Merchant Ship bobbing
+    if (this.starsPoints && (this.starsPoints.material.opacity > 0.02 || this.activeEpicEvent === "eclipse")) {
       this.starsPoints.rotation.y = t * 0.006;
       this.starsPoints.material.size = 2.1 + Math.sin(t * 3.1) * 0.35;
+      if (this.activeEpicEvent === "eclipse") {
+        this.starsPoints.material.opacity = Math.max(this.starsPoints.material.opacity, 0.75);
+      }
+    }
+
+    const showMeteors = this.activeEpicEvent === "meteor";
+    for (let i = 0; i < this._meteors.length; i++) {
+      const m = this._meteors[i];
+      m.visible = showMeteors;
+      if (!showMeteors) continue;
+      const u = m.userData;
+      const p = (t * u.speed + u.phase) % 1.0;
+      const cx = (this.snapshot?.world_width || 1200) * WORLD_TO_3D * 0.5;
+      const cz = (this.snapshot?.world_height || 800) * WORLD_TO_3D * 0.5;
+      const x = cx + u.offsetX + (p - 0.5) * 280;
+      const y = 165 - p * 85;
+      const z = cz + u.offsetZ + (p - 0.5) * 140;
+      m.position.set(x, y, z);
+      m.lookAt(x + 28, y - 8.5, z + 14);
+    }
+
+    if (this._merchantShip && this._merchantShip.visible) {
+      this._merchantShip.position.y = WATER_Y + 0.14 + Math.sin(t * 1.8) * 0.16;
+      this._merchantShip.rotation.z = Math.sin(t * 1.4) * 0.06;
+      this._merchantShip.rotation.y = 0.45 + Math.sin(t * 0.4) * 0.12;
     }
 
     // 3. Water Shader time uniform

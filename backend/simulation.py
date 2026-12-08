@@ -40,6 +40,7 @@ from .models import (
     MemoryItem,
     NAME_POOL,
     Needs,
+    NewspaperIssue,
     OUTFIT_COLORS,
     Relationship,
     SEASONS,
@@ -176,6 +177,8 @@ class WorldSimulation:
         if not self.load_state_if_exists():
             self._init_starter_world()
         self._ensure_collectibles_and_missions(force=True)
+        if not self.civilization.newspapers:
+            self._publish_daily_newspaper(self.day, inaugural=True)
 
     def _initial_civilization(self) -> CivilizationState:
         first_two = [
@@ -818,14 +821,21 @@ class WorldSimulation:
         if (now - self._last_collectible_spawn_at) >= 20.0:
             self._ensure_collectibles_and_missions()
 
+        if self.civilization.epic_event_ttl > 0.0:
+            self.civilization.epic_event_ttl = max(0.0, round(self.civilization.epic_event_ttl - dt, 2))
+            if self.civilization.epic_event_ttl == 0.0:
+                self.civilization.active_epic_event = ""
+
         if self.paused:
             return
 
         sim_hours = (dt / 20.0) * self.speed
         self.hour += sim_hours
         if self.hour >= 24.0:
+            finished_day = self.day
             self.hour -= 24.0
             self.day += 1
+            self._publish_daily_newspaper(finished_day)
             new_season = SEASONS[((self.day - 1) // 3) % len(SEASONS)]
             if new_season != self.civilization.season:
                 self.civilization.season = new_season
@@ -834,6 +844,8 @@ class WorldSimulation:
                     kind="world",
                 )
             self._add_feed(f"🌅 Comienza el Día {self.day} ({self.civilization.season}) en {self.civilization.name}.", kind="world")
+            if self.day % 5 == 0 and not self.civilization.active_epic_event:
+                self.trigger_event(random.choice(["eclipse", "meteor", "merchant_ship"]))
 
         living = self._living_beings()
         # Asegurar que siempre haya una obra en marcha cuando existan materiales
@@ -1995,6 +2007,49 @@ class WorldSimulation:
                 b.speech = "¡Qué gran cosecha tuvimos!"
                 b.speech_ttl = 5.5
                 self._add_memory(b, "Celebró una gran cosecha en los campos.", kind="event")
+        elif ev == "eclipse":
+            self.civilization.active_epic_event = "eclipse"
+            self.civilization.epic_event_ttl = 45.0
+            self.civilization.science = round(self.civilization.science + 18.0, 2)
+            text = custom_desc or "🌑 ¡ECLIPSE SOLAR sobre Alba! El cielo se tiñe de misterio y los Astrónomos registran +18 ciencia."
+            for b in living:
+                if b.faction == "Astrónomos":
+                    b.needs.mood = round(_clamp(b.needs.mood + 12.0), 1)
+                    b.needs.knowledge = round(_clamp(b.needs.knowledge + 12.0), 1)
+                    b.speech = "¡Un eclipse perfecto para estudiar el cosmos!"
+                    b.speech_ttl = 6.5
+                else:
+                    b.needs.mood = round(_clamp(b.needs.mood + 4.0), 1)
+                self._add_memory(b, "Presenció un inolvidable eclipse solar sobre el pueblo.", kind="event")
+        elif ev == "meteor":
+            self.civilization.active_epic_event = "meteor"
+            self.civilization.epic_event_ttl = 35.0
+            for i in range(2):
+                cid = f"col_met_{uuid.uuid4().hex[:6]}"
+                mx = round(random.uniform(110.0, self.world_width - 110.0), 1)
+                my = round(random.uniform(110.0, self.world_height - 110.0), 1)
+                self.collectibles[cid] = WorldCollectible(
+                    id=cid,
+                    kind="treasure",
+                    label="☄️ Fragmento de Meteorito",
+                    x=mx,
+                    y=my,
+                    points=40,
+                )
+            text = custom_desc or "☄️ ¡LLUVIA DE METEORITOS! Dos fragmentos brillantes (+40 pts) cayeron en el mapa: ¡a buscarlos!"
+            for b in living:
+                b.needs.mood = round(_clamp(b.needs.mood + 6.0), 1)
+                self._add_memory(b, "Vio cruzar meteoritos luminosos por el cielo de Alba.", kind="event")
+        elif ev == "merchant_ship":
+            self.civilization.active_epic_event = "merchant_ship"
+            self.civilization.epic_event_ttl = 60.0
+            self.civilization.food = round(min(500.0, self.civilization.food + 25.0), 2)
+            self.civilization.materials = round(min(500.0, self.civilization.materials + 20.0), 2)
+            text = custom_desc or "⛵ ¡BARCO MERCANTE EN LA GRAN LAGUNA! Trae +25 comida y +20 materiales para toda la civilización."
+            for b in living:
+                b.needs.mood = round(_clamp(b.needs.mood + 8.0), 1)
+                b.needs.wealth = round(_clamp(b.needs.wealth + 6.0), 1)
+                self._add_memory(b, "Recibió al barco mercante en la Gran Laguna con grandes provisiones.", kind="event")
         else:
             text = f"✨ Evento en el mundo: {custom_desc or 'Algo misterioso recorre el aire del pueblo.'}"
             for b in living:
@@ -3314,6 +3369,8 @@ class WorldSimulation:
             len(self.visitors),
             len(self.collectibles),
             len(self.visitor_structures),
+            len(civ.newspapers),
+            civ.active_epic_event,
         )
 
     def get_delta_snapshot(self) -> Dict[str, Any]:
@@ -3350,7 +3407,68 @@ class WorldSimulation:
             "visitor": self.visitor.model_dump(),
             "visitors": [v.model_dump() for v in self.visitors.values()],
             "collectibles": [c.model_dump() for c in self.collectibles.values()],
+            "active_epic_event": self.civilization.active_epic_event,
         }
+
+    # ------------------------------------------------------------------
+    # Periódico Diario Automático de la Civilización (0 tokens IA)
+    # ------------------------------------------------------------------
+    def _publish_daily_newspaper(self, finished_day: int, inaugural: bool = False) -> NewspaperIssue:
+        civ = self.civilization
+        day_prefix = f"Día {finished_day} "
+        priority_tokens = ("🌑", "☄️", "⛵", "🏛️", "🔬", "🏗️", "👶", "🕯️", "🗳️", "🌐", "🎁", "📖", "🗺️", "🎨")
+
+        day_items = [f.text for f in self.feed if f.time.startswith(day_prefix)]
+        if not day_items:
+            day_items = [f.text for f in self.feed[:8]]
+
+        prioritized = [t for t in day_items if any(tok in t for tok in priority_tokens)]
+        others = [t for t in day_items if t not in prioritized]
+        highlights = (prioritized + others)[:5]
+
+        if inaugural and not highlights:
+            highlights = [
+                f"El asentamiento {civ.name} abre sus puertas en {civ.season}.",
+                "Los primeros habitantes exploran el valle y planifican sus obras.",
+            ]
+
+        headline = f"Día {finished_day}: {civ.name} avanza en la era de {civ.era}"
+        if inaugural:
+            headline = f"Edición Inaugural · Día {finished_day}: Nace el Diario de {civ.name}"
+        elif prioritized:
+            top = prioritized[0]
+            if "🌑" in top:
+                headline = f"Día {finished_day}: Un eclipse solar deslumbra a {civ.name}"
+            elif "☄️" in top:
+                headline = f"Día {finished_day}: ¡Meteoritos luminosos caen sobre el valle!"
+            elif "⛵" in top:
+                headline = f"Día {finished_day}: Un barco mercante atraca en la Gran Laguna"
+            elif "🏛️" in top:
+                headline = f"Día {finished_day}: ¡{civ.name} alcanza la era de {civ.era}!"
+            elif "👶" in top or "✨ Nació" in top:
+                headline = f"Día {finished_day}: Nueva vida alegra el futuro de {civ.name}"
+            elif "🌐" in top or "🔬" in top:
+                headline = f"Día {finished_day}: Nuevos inventos y ciencia iluminan {civ.name}"
+            elif "🕯️" in top:
+                headline = f"Día {finished_day}: {civ.name} honra la memoria de sus mayores"
+
+        lb = self.get_leaderboard(limit=1)
+        top_visitor = f"{lb[0].name} ({lb[0].points} pts)" if lb else ""
+
+        issue = NewspaperIssue(
+            day=finished_day,
+            headline=headline,
+            highlights=highlights,
+            population=len(self._living_beings()),
+            era=civ.era,
+            season=civ.season,
+            top_visitor=top_visitor,
+            created_at=self.format_time(),
+        )
+        civ.newspapers.insert(0, issue)
+        if len(civ.newspapers) > 15:
+            civ.newspapers = civ.newspapers[:15]
+        return issue
 
     # ------------------------------------------------------------------
     # Presencia Multi-Visitante 3D (Admin + Invitados en tiempo real)

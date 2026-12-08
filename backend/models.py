@@ -354,6 +354,17 @@ class EcosystemState(BaseModel):
     wildlife: List[WildlifeEntity] = Field(default_factory=list)
 
 
+class NewspaperIssue(BaseModel):
+    day: int
+    headline: str
+    highlights: List[str] = Field(default_factory=list)
+    population: int = 0
+    era: str = "Asentamiento"
+    season: str = "Primavera"
+    top_visitor: str = ""
+    created_at: str = ""
+
+
 def default_factions() -> List[FactionInfo]:
     return [
         FactionInfo(
@@ -417,6 +428,9 @@ class CivilizationState(BaseModel):
     custom_css: str = ""
     theme_name: str = "Estilo Original"
     theme_author: str = ""
+    newspapers: List[NewspaperIssue] = Field(default_factory=list)
+    active_epic_event: str = ""  # "" | "eclipse" | "meteor" | "merchant_ship"
+    epic_event_ttl: float = 0.0
 
 
 class FeedItem(BaseModel):
