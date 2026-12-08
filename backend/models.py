@@ -337,11 +337,13 @@ class VoteRecord(BaseModel):
 
 class WildlifeEntity(BaseModel):
     id: str
-    kind: str  # "bird" | "deer" | "wolf" | "fish"
+    kind: str  # "bird" | "deer" | "wolf" | "fish" | "horse" | "sheep" | "duck" | "fox" | "bear" | "rabbit"
     x: float
     y: float
     vx: float = 0.0
     vy: float = 0.0
+    domesticated: bool = False
+    owner_name: str = ""
 
 
 class EcosystemState(BaseModel):

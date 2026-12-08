@@ -946,21 +946,20 @@ export class WorldRenderer {
       ctx.fill();
     }
 
-    // Dynamic forest trees scaled by ecosystem.trees / ecosystem.max_trees
+    // Gran Bosque denso (26 árboles frondosos escalados por ecosystem.trees / max_trees)
     const treeSlots = [
-      [left + 28, top + 28, 1.05],
-      [left + 72, top + 20, 0.9],
-      [left + 24, top + 86, 1.0],
-      [left + 38, top + 148, 1.1],
-      [left + 102, top + 156, 0.85],
-      [left + 216, top + 34, 1.0],
-      [left + 224, top + 146, 0.95],
-      [left + 132, top + 18, 0.85],
-      [left + 186, top + 162, 0.9],
-      [left + 64, top + 114, 0.85],
+      [left + 16, top + 20, 1.1], [left + 54, top + 16, 0.95], [left + 96, top + 14, 1.05],
+      [left + 142, top + 16, 0.9], [left + 188, top + 18, 1.05], [left + 230, top + 24, 1.15],
+      [left + 12, top + 62, 1.0], [left + 44, top + 58, 0.85], [left + 216, top + 58, 0.95],
+      [left + 244, top + 66, 1.1], [left + 14, top + 104, 1.05], [left + 52, top + 106, 0.9],
+      [left + 228, top + 106, 1.0], [left + 252, top + 114, 0.95], [left + 22, top + 148, 1.15],
+      [left + 64, top + 152, 0.95], [left + 108, top + 164, 0.9], [left + 154, top + 166, 1.0],
+      [left + 196, top + 158, 1.05], [left + 236, top + 152, 1.1], [left - 18, top + 40, 1.0],
+      [left - 20, top + 124, 1.05], [left + 268, top + 40, 1.05], [left + 270, top + 136, 1.0],
+      [left + 78, top + 184, 0.95], [left + 178, top + 184, 1.0],
     ];
     const eco = this.snapshot?.civilization?.ecosystem;
-    const ratio = eco && eco.max_trees > 0 ? clamp(eco.trees / eco.max_trees, 0, 1) : 0.7;
+    const ratio = eco && eco.max_trees > 0 ? clamp(eco.trees / eco.max_trees, 0.35, 1) : 0.8;
     const visibleCount = Math.round(treeSlots.length * ratio);
     const dark = seasonKey === "autumn" ? "#9a3412" : seasonKey === "winter" ? "#334155" : "#1b4332";
     const light = seasonKey === "autumn" ? "#ea580c" : seasonKey === "winter" ? "#cbd5e1" : "#2d6a4f";
@@ -1189,6 +1188,72 @@ export class WorldRenderer {
         ctx.lineTo(7, -3 + floatY);
         ctx.closePath();
         ctx.fill();
+      } else if (w.kind === "fox") {
+        // Zorro salvaje del bosque
+        const step = Math.abs(Math.sin(this.time * 9 + vis.x * 0.1)) * 1.4;
+        ctx.scale(dir, 1);
+        ctx.fillStyle = "#ea580c";
+        roundRectPath(ctx, -7, -7 - step * 0.3, 13, 6.5, 3);
+        ctx.fill();
+        // Cola esponjosa con punta blanca
+        ctx.fillStyle = "#c2410c";
+        ctx.beginPath();
+        ctx.ellipse(-10, -5 - step * 0.3, 5, 2.6, -0.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#f8fafc";
+        ctx.beginPath();
+        ctx.arc(-14, -6 - step * 0.3, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+        // Cabeza
+        ctx.fillStyle = "#ea580c";
+        ctx.beginPath();
+        ctx.arc(7, -8.5 - step * 0.3, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (w.kind === "bear") {
+        // Oso pardo grande del bosque
+        const step = Math.abs(Math.sin(this.time * 5 + vis.x * 0.08)) * 1.2;
+        ctx.fillStyle = "rgba(15, 23, 42, 0.28)";
+        ctx.beginPath();
+        ctx.ellipse(0, 5, 13, 5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.scale(dir, 1);
+        ctx.fillStyle = "#5c3a21";
+        roundRectPath(ctx, -12, -13 - step * 0.3, 22, 13, 6);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(10, -11 - step * 0.3, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(8, -16 - step * 0.3, 2.2, 0, Math.PI * 2);
+        ctx.arc(12, -16 - step * 0.3, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (w.kind === "rabbit") {
+        // Conejito saltando por el bosque
+        const hop = Math.abs(Math.sin(this.time * 11 + vis.x * 0.12)) * 3.5;
+        ctx.scale(dir, 1);
+        ctx.fillStyle = "#e2e8f0";
+        ctx.beginPath();
+        ctx.ellipse(0, -3 - hop, 4.2, 3, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(3.5, -5.5 - hop, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+        // Orejitas
+        ctx.strokeStyle = "#f1f5f9";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(3, -7.5 - hop); ctx.lineTo(2, -11.5 - hop);
+        ctx.moveTo(4.2, -7.5 - hop); ctx.lineTo(4.5, -11.5 - hop);
+        ctx.stroke();
+      }
+
+      // Collar celeste/dorado para distinguir animales domesticados por la comunidad
+      if (w.domesticated) {
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, -16, 3.2, 0, Math.PI * 2);
+        ctx.stroke();
       }
 
       ctx.restore();

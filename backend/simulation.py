@@ -293,6 +293,40 @@ class WorldSimulation:
                     vy=0.0,
                 )
             )
+        # Fauna salvaje del Gran Bosque: zorros, osos y conejos
+        for i in range(3):
+            entities.append(
+                WildlifeEntity(
+                    id=f"fox_{i + 1}",
+                    kind="fox",
+                    x=round(960.0 + random.uniform(-125.0, 125.0), 1),
+                    y=round(600.0 + random.uniform(-90.0, 90.0), 1),
+                    vx=round(random.uniform(-18.0, 18.0), 2),
+                    vy=round(random.uniform(-16.0, 16.0), 2),
+                )
+            )
+        for i in range(2):
+            entities.append(
+                WildlifeEntity(
+                    id=f"bear_{i + 1}",
+                    kind="bear",
+                    x=round(1010.0 + random.uniform(-95.0, 95.0), 1),
+                    y=round(625.0 + random.uniform(-75.0, 75.0), 1),
+                    vx=round(random.uniform(-10.0, 10.0), 2),
+                    vy=round(random.uniform(-10.0, 10.0), 2),
+                )
+            )
+        for i in range(4):
+            entities.append(
+                WildlifeEntity(
+                    id=f"rabbit_{i + 1}",
+                    kind="rabbit",
+                    x=round(930.0 + random.uniform(-130.0, 130.0), 1),
+                    y=round(590.0 + random.uniform(-95.0, 95.0), 1),
+                    vx=round(random.uniform(-16.0, 16.0), 2),
+                    vy=round(random.uniform(-14.0, 14.0), 2),
+                )
+            )
         return entities
 
     def _compute_transport_for_being(self, being: Being, dist: float) -> tuple[str, float]:
@@ -2631,27 +2665,61 @@ class WorldSimulation:
         if not eco.wildlife:
             eco.wildlife = self._init_wildlife()
         else:
-            # Completar nuevos animales (caballos, ovejas, patos) si se cargó un mundo anterior
+            # Completar nuevos animales salvajes/domesticables si se cargó un mundo anterior
             existing_kinds = {w.kind for w in eco.wildlife}
-            if "horse" not in existing_kinds or "sheep" not in existing_kinds or "duck" not in existing_kinds:
+            needed_kinds = {"horse", "sheep", "duck", "fox", "bear", "rabbit"}
+            if not needed_kinds.issubset(existing_kinds):
                 for extra in self._init_wildlife():
-                    if extra.kind in ("horse", "sheep", "duck") and extra.kind not in existing_kinds:
+                    if extra.kind in needed_kinds and extra.kind not in existing_kinds:
                         eco.wildlife.append(extra)
 
-        # Movimiento suave de la fauna (aves, ciervos, lobos, peces, caballos, ovejas, patos)
+        # Movimiento instintivo (sin IA) + domesticación natural
         speed_scale = max(0.5, min(2.5, self.speed))
+        predators = [p for p in eco.wildlife if p.kind in ("wolf", "bear")]
         for w in eco.wildlife:
             if random.random() < 0.04:
-                jitter = 10.0 if w.kind in ("bird", "horse") else 6.0
+                jitter = 10.0 if w.kind in ("bird", "horse", "rabbit") else 6.0
                 w.vx = round(w.vx + random.uniform(-jitter, jitter), 2)
                 w.vy = round(w.vy + random.uniform(-jitter, jitter), 2)
 
+            # Instinto de huida para presas salvajes (conejos y ciervos) ante depredadores o humanos cercanos
+            if not w.domesticated and w.kind in ("rabbit", "deer"):
+                for threat in predators:
+                    tdx, tdy = w.x - threat.x, w.y - threat.y
+                    td = math.hypot(tdx, tdy)
+                    if 1.0 < td < 75.0:
+                        w.vx = round((tdx / td) * 28.0, 2)
+                        w.vy = round((tdy / td) * 28.0, 2)
+                        break
+
+            # Domesticación natural de caballos y ovejas salvajes cuando un habitante se acerca
+            if not w.domesticated and w.kind in ("horse", "sheep") and living:
+                for b in living:
+                    if math.hypot(b.x - w.x, b.y - w.y) < 42.0 and random.random() < 0.025:
+                        w.domesticated = True
+                        w.owner_name = b.name
+                        animal_label = "un caballo salvaje" if w.kind == "horse" else "una oveja"
+                        self._add_feed(
+                            f"🐾 {b.name} logró domesticar {animal_label} para la comunidad.",
+                            kind="info",
+                            being_id=b.id,
+                        )
+                        self._add_memory(b, f"Domesticó {animal_label} cerca del campo.", kind="life")
+                        break
+
+            # Beneficio suave de ovejas domesticadas (lana/leche -> comida comunitaria)
+            if w.domesticated and w.kind == "sheep" and random.random() < 0.004 * sim_hours:
+                self.civilization.food = round(min(500.0, self.civilization.food + 0.6), 1)
+
             max_spd = {
                 "bird": 52.0,
-                "horse": 38.0,
-                "deer": 22.0,
+                "horse": 38.0 if not w.domesticated else 18.0,
+                "deer": 24.0,
                 "wolf": 26.0,
-                "sheep": 12.0,
+                "fox": 24.0,
+                "bear": 13.0,
+                "rabbit": 28.0,
+                "sheep": 11.0,
                 "duck": 15.0,
                 "fish": 16.0,
             }.get(w.kind, 20.0)
@@ -2663,7 +2731,16 @@ class WorldSimulation:
             w.x = round(w.x + w.vx * dt * speed_scale, 1)
             w.y = round(w.y + w.vy * dt * speed_scale, 1)
 
-            if w.kind in ("bird", "horse"):
+            if w.domesticated and w.kind in ("horse", "sheep"):
+                # Los animales domesticados pastan cerca de las Cabañas / Campos de Cultivo
+                home_x, home_y = (230.0, 240.0) if w.kind == "horse" else (600.0, 650.0)
+                if abs(w.x - home_x) > 165.0:
+                    w.vx = -w.vx
+                    w.x = round(_clamp(w.x, home_x - 165.0, home_x + 165.0), 1)
+                if abs(w.y - home_y) > 115.0:
+                    w.vy = -w.vy
+                    w.y = round(_clamp(w.y, home_y - 115.0, home_y + 115.0), 1)
+            elif w.kind in ("bird", "horse"):
                 if w.x < 35.0 or w.x > self.world_width - 35.0:
                     w.vx = -w.vx
                     w.x = round(_clamp(w.x, 35.0, self.world_width - 35.0), 1)
@@ -2671,7 +2748,6 @@ class WorldSimulation:
                     w.vy = -w.vy
                     w.y = round(_clamp(w.y, 35.0, self.world_height - 35.0), 1)
             elif w.kind == "duck":
-                # Nadan siguiendo el cauce del río serpenteante a lo ancho de todo el mapa
                 if w.x < 40.0 or w.x > self.world_width - 40.0:
                     w.vx = -w.vx
                     w.x = round(_clamp(w.x, 40.0, self.world_width - 40.0), 1)
@@ -2687,27 +2763,22 @@ class WorldSimulation:
                     w.vy = -w.vy
                     w.y = round(_clamp(w.y, 120.0, self.world_height - 80.0), 1)
             elif w.kind == "fish":
-                # Lago del bosque cerca de (960, 600)
                 if abs(w.x - 960.0) > 52.0:
                     w.vx = -w.vx
                     w.x = round(_clamp(w.x, 908.0, 1012.0), 1)
                 if abs(w.y - 600.0) > 40.0:
                     w.vy = -w.vy
                     w.y = round(_clamp(w.y, 560.0, 640.0), 1)
-            elif w.kind == "deer":
-                if w.x < 60.0 or w.x > self.world_width - 40.0:
+            else:
+                # Fauna salvaje del Gran Bosque (ciervos, lobos, zorros, osos, conejos)
+                min_fx, max_fx = 795.0, min(self.world_width - 35.0, 1175.0)
+                min_fy, max_fy = 475.0, min(self.world_height - 35.0, 765.0)
+                if w.x < min_fx or w.x > max_fx:
                     w.vx = -w.vx
-                    w.x = round(_clamp(w.x, 60.0, self.world_width - 40.0), 1)
-                if w.y < 100.0 or w.y > self.world_height - 40.0:
+                    w.x = round(_clamp(w.x, min_fx, max_fx), 1)
+                if w.y < min_fy or w.y > max_fy:
                     w.vy = -w.vy
-                    w.y = round(_clamp(w.y, 100.0, self.world_height - 40.0), 1)
-            else:  # wolf
-                if w.x < 80.0 or w.x > self.world_width - 35.0:
-                    w.vx = -w.vx
-                    w.x = round(_clamp(w.x, 80.0, self.world_width - 35.0), 1)
-                if w.y < 100.0 or w.y > self.world_height - 35.0:
-                    w.vy = -w.vy
-                    w.y = round(_clamp(w.y, 100.0, self.world_height - 35.0), 1)
+                    w.y = round(_clamp(w.y, min_fy, max_fy), 1)
 
         # Estaciones reales: Primavera (rebrote de árboles), Invierno (leña y frío)
         if season == "Primavera":
