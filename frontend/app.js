@@ -2618,7 +2618,11 @@ async function refreshAuthStatus() {
 }
 
 $("btn-auth-toggle")?.addEventListener("click", async () => {
-  if (!authState.auth_enabled) return;
+  await refreshAuthStatus();
+  if (!authState.auth_enabled) {
+    showToast("ℹ️ Sin contraseña activa: agregá el secret ADMIN_PASSWORD en GitHub → Environments → .env para activar modo Admin/Invitado.", "info");
+    return;
+  }
   if (authState.is_admin) {
     try {
       await apiJson("/api/auth/logout", { method: "POST", body: "{}" });
