@@ -3589,6 +3589,8 @@ class WorldSimulation:
                 achievements=list(prof["achievements"]),
                 fish_caught=int(prof["fish_caught"]),
                 total_collected=int(prof["total_collected"]),
+                streak_days=int(prof.get("streak_days", 0)),
+                last_daily_bonus_ts=float(prof.get("last_daily_bonus_ts", 0.0)),
             )
             self.visitors[vid] = existing
             if x is not None:
@@ -3657,6 +3659,8 @@ class WorldSimulation:
                 "achievements": [],
                 "fish_caught": 0,
                 "total_collected": 0,
+                "streak_days": 0,
+                "last_daily_bonus_ts": 0.0,
                 "last_emote_at": 0.0,
             }
             self._visitor_profiles[visitor_id] = prof
@@ -3685,6 +3689,8 @@ class WorldSimulation:
             vis.achievements = list(prof.get("achievements", []))
             vis.fish_caught = int(prof.get("fish_caught", 0))
             vis.total_collected = int(prof.get("total_collected", 0))
+            vis.streak_days = int(prof.get("streak_days", 0))
+            vis.last_daily_bonus_ts = float(prof.get("last_daily_bonus_ts", 0.0))
 
     def _ensure_collectibles_and_missions(self, force: bool = False) -> None:
         self._last_collectible_spawn_at = time.monotonic()
@@ -4168,6 +4174,71 @@ class WorldSimulation:
             "points_awarded": 50,
             "profile": public_profile,
             "daily_relic": self.daily_relic.model_dump(),
+        }
+
+    # ------------------------------------------------------------------
+    # Fase 10: Bonus Diario de Racha de Visitantes (0 tokens IA)
+    # ------------------------------------------------------------------
+    def claim_daily_bonus(self, visitor_id: str) -> Dict[str, Any]:
+        vid = (visitor_id or "").strip()[:64]
+        vis = self.visitors.get(vid)
+        prof = self._get_or_create_visitor_profile(vid, vis.name if vis else "Viajero")
+
+        now = time.time()
+        last_ts = float(prof.get("last_daily_bonus_ts", 0.0))
+        elapsed = now - last_ts
+
+        if last_ts > 0.0 and elapsed < 20 * 3600:
+            raise ValueError("Ya reclamaste tu bonus diario hoy. ¡Volvé mañana!")
+
+        if last_ts > 0.0 and elapsed <= 48 * 3600:
+            prof["streak_days"] = int(prof.get("streak_days", 0)) + 1
+        else:
+            prof["streak_days"] = 1
+
+        prof["last_daily_bonus_ts"] = now
+        streak = int(prof["streak_days"])
+        inv = prof["inventory"]
+
+        if streak == 1:
+            pts = 15
+            inv["wood"] = int(inv.get("wood", 0)) + 2
+            reward_text = "+15 pts y +2 madera"
+        elif streak == 2:
+            pts = 25
+            inv["wood"] = int(inv.get("wood", 0)) + 2
+            inv["herbs"] = int(inv.get("herbs", 0)) + 2
+            reward_text = "+25 pts, +2 madera y +2 hierbas"
+        else:
+            pts = 40
+            inv["wood"] = int(inv.get("wood", 0)) + 2
+            inv["herbs"] = int(inv.get("herbs", 0)) + 2
+            inv["fish"] = int(inv.get("fish", 0)) + 2
+            reward_text = "+40 pts, +2 madera, +2 hierbas y +2 peces"
+
+        prof["points"] = int(prof["points"]) + pts
+        prof["rank"] = self._rank_for_points(int(prof["points"]))
+        self._sync_profile_to_presence(vid)
+
+        public_profile = {
+            "visitor_id": prof["visitor_id"],
+            "name": prof["name"],
+            "points": prof["points"],
+            "rank": prof["rank"],
+            "cosmetic": prof["cosmetic"],
+            "mount": prof.get("mount", "none"),
+            "pet": prof.get("pet", "none"),
+            "streak_days": streak,
+            "last_daily_bonus_ts": prof["last_daily_bonus_ts"],
+            "inventory": dict(prof["inventory"]),
+            "achievements": list(prof.get("achievements", [])),
+        }
+        return {
+            "ok": True,
+            "streak_days": streak,
+            "points_awarded": pts,
+            "reward_text": reward_text,
+            "profile": public_profile,
         }
 
     def visitor_set_mount(self, visitor_id: str, mount: str) -> Dict[str, Any]:

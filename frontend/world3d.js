@@ -599,6 +599,8 @@ export class World3DMode {
     this._camDist = 0.0;
     this._localAvatar = null;
     this._localCosmetic = "none";
+    this._windmillBlades = null;
+    this._lighthouseBeam = null;
 
     // Dynamic world elements (animated each frame)
     this.waterShaderMats = [];
@@ -947,6 +949,8 @@ export class World3DMode {
     this.windUniforms = [];
     this.fountainJets = [];
     this._bridges = [];
+    this._windmillBlades = null;
+    this._lighthouseBeam = null;
   }
 
   _disposeStaticWorld() {
@@ -2316,8 +2320,128 @@ export class World3DMode {
     // 7. Procedural Scenic Nature Scatter (Hills, Perimeter Trees, River Rocks, Meadow Grass & Wildflowers)
     this._populateScenicNature(inst, w2d, h2d, season);
 
+    // 7b. Iconic Animated 3D Landmarks (Windmill & Grand Lagoon Lighthouse)
+    this._buildLandmarks(w2d, h2d);
+
     // 8. Finalize ALL InstancedMeshes in a single batched pass
     this._commitInstancedEnvironment(inst, season);
+  }
+
+  _buildLandmarks(w2d, h2d) {
+    // 1. Scenic Windmill near the farm fields
+    const wmX2d = w2d * 0.24;
+    const wmY2d = h2d * 0.62;
+    const wmX = wmX2d * WORLD_TO_3D;
+    const wmZ = wmY2d * WORLD_TO_3D;
+    const wmY = Math.max(WATER_Y + 0.35, this.getTerrainHeight(wmX2d, wmY2d));
+
+    const wmGroup = new THREE.Group();
+    wmGroup.position.set(wmX, wmY, wmZ);
+
+    const wmBase = new THREE.Mesh(this.sharedGeos.unitCyl, this.sharedMats.stone);
+    wmBase.scale.set(2.7, 2.2, 2.7);
+    wmBase.position.y = 0.6;
+    wmBase.receiveShadow = true;
+
+    const wmTowerGeo = new THREE.CylinderGeometry(1.65, 2.5, 9.2, 10);
+    const wmTower = new THREE.Mesh(wmTowerGeo, this.sharedMats.plasterWarm);
+    wmTower.position.y = 5.6;
+    wmTower.castShadow = true;
+    wmTower.receiveShadow = true;
+
+    const wmRoofGeo = new THREE.ConeGeometry(2.25, 2.8, 10);
+    const wmRoof = new THREE.Mesh(wmRoofGeo, this.sharedMats.cabinRoof);
+    wmRoof.position.y = 11.4;
+    wmRoof.castShadow = true;
+    this._staticDisposables.push(wmTowerGeo, wmRoofGeo);
+
+    const hub = new THREE.Group();
+    hub.position.set(0, 8.8, 2.05);
+    const axle = new THREE.Mesh(this.sharedGeos.unitCyl, this.sharedMats.woodDark);
+    axle.rotation.x = Math.PI / 2;
+    axle.scale.set(0.32, 0.9, 0.32);
+    hub.add(axle);
+
+    for (let i = 0; i < 4; i++) {
+      const arm = new THREE.Group();
+      arm.rotation.z = (i * Math.PI) / 2;
+      const spar = new THREE.Mesh(this.sharedGeos.unitBox, this.sharedMats.woodDeck);
+      spar.scale.set(0.22, 5.4, 0.16);
+      spar.position.y = 2.7;
+      const sail = new THREE.Mesh(this.sharedGeos.unitBox, this.sharedMats.plasterWhite);
+      sail.scale.set(1.15, 4.1, 0.06);
+      sail.position.set(0.65, 3.1, 0.05);
+      arm.add(spar, sail);
+      hub.add(arm);
+    }
+    wmGroup.add(wmBase, wmTower, wmRoof, hub);
+    this.staticGroup.add(wmGroup);
+    this._windmillBlades = hub;
+
+    // 2. Grand Lagoon Lighthouse on the SE shore
+    const lhX2d = w2d * 0.85;
+    const lhY2d = h2d * 0.72;
+    const lhX = lhX2d * WORLD_TO_3D;
+    const lhZ = lhY2d * WORLD_TO_3D;
+    const lhY = Math.max(WATER_Y + 0.25, this.getTerrainHeight(lhX2d, lhY2d));
+
+    const lhGroup = new THREE.Group();
+    lhGroup.position.set(lhX, lhY, lhZ);
+
+    const lhBase = new THREE.Mesh(this.sharedGeos.unitCyl, this.sharedMats.stone);
+    lhBase.scale.set(2.8, 2.4, 2.8);
+    lhBase.position.y = 0.7;
+
+    for (let i = 0; i < 5; i++) {
+      const r = 2.25 - i * 0.16;
+      const seg = new THREE.Mesh(
+        this.sharedGeos.unitCyl,
+        i % 2 === 0 ? this.sharedMats.plasterWhite : this.sharedMats.redCross
+      );
+      seg.scale.set(r, 2.15, r);
+      seg.position.y = 2.4 + i * 2.1;
+      seg.castShadow = true;
+      lhGroup.add(seg);
+    }
+
+    const gallery = new THREE.Mesh(this.sharedGeos.unitCyl, this.sharedMats.iron);
+    gallery.scale.set(2.05, 0.28, 2.05);
+    gallery.position.y = 12.1;
+
+    const glass = new THREE.Mesh(this.sharedGeos.unitCyl, this.sharedMats.cabinWin);
+    glass.scale.set(1.32, 1.75, 1.32);
+    glass.position.y = 13.05;
+
+    const cap = new THREE.Mesh(this.sharedGeos.pineTier, this.sharedMats.iron);
+    cap.scale.set(1.85, 1.35, 1.85);
+    cap.position.y = 14.55;
+
+    // Two opposing translucent golden additive light cones (castShadow = false, depthWrite = false)
+    const beamGrp = new THREE.Group();
+    beamGrp.position.y = 13.05;
+    const beamGeo = new THREE.ConeGeometry(3.8, 34, 14, 1, true);
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    this._staticDisposables.push(beamGeo, beamMat);
+
+    const coneL = new THREE.Mesh(beamGeo, beamMat);
+    coneL.rotation.z = Math.PI / 2;
+    coneL.position.x = -17.5;
+    const coneR = new THREE.Mesh(beamGeo, beamMat);
+    coneR.rotation.z = -Math.PI / 2;
+    coneR.position.x = 17.5;
+    beamGrp.add(coneL, coneR);
+    beamGrp.visible = false;
+
+    lhGroup.add(lhBase, gallery, glass, cap, beamGrp);
+    this.staticGroup.add(lhGroup);
+    this._lighthouseBeam = beamGrp;
   }
 
   _buildSculptedTerrain(w3, h3, season) {
@@ -5313,6 +5437,19 @@ export class World3DMode {
       this._fpsLastAt = now;
       if (this._fpsBadgeEl) {
         this._fpsBadgeEl.textContent = `${this._fps} FPS`;
+      }
+    }
+
+    // 6i. Animated 3D Monuments (Windmill blades & Grand Lagoon Lighthouse beam)
+    if (this._windmillBlades) {
+      this._windmillBlades.rotation.z -= dt * 0.65;
+    }
+    if (this._lighthouseBeam && this.snapshot) {
+      const dp = (((Number(this.snapshot.hour ?? 12) % 24) + 24) % 24) / 24;
+      const showBeam = dp > 0.68 || dp < 0.24 || this.activeEpicEvent === "eclipse";
+      this._lighthouseBeam.visible = showBeam;
+      if (showBeam) {
+        this._lighthouseBeam.rotation.y += dt * 0.55;
       }
     }
 

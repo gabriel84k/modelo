@@ -88,9 +88,10 @@
           🔄 <span class="hide-sm">Reiniciar</span>
         </button>
 
-        <button id="btn-enter-3d" class="btn btn-accent" title="Entrar al mundo en 3D en primera persona como un muñequito">
+        <button type="button" id="btn-enter-3d" class="btn btn-accent" title="Entrar al mundo en 3D en primera persona como un muñequito">
           🕶️ <span class="hide-sm">Entrar en 3D</span>
         </button>
+        <button type="button" id="live-3d-count" class="live-3d-pill" title="Exploradores activos en 3D — Clic para entrar">👥 0 en 3D</button>
 
         <button id="btn-auth-toggle" class="btn btn-ghost" title="Iniciar sesión como Administrador o modo Invitado">
           🔒 <span id="auth-btn-label" class="hide-sm">Admin</span>
@@ -818,6 +819,15 @@
       <div class="fp-drawer-head">
         <strong>🎯 Viajero, Carrera y Muro de la Plaza</strong>
         <button type="button" id="fp-missions-close" class="btn-icon" aria-label="Cerrar">✕</button>
+      </div>
+      <div class="fp-drawer-section">
+        <div id="fp-daily-bonus-card" class="fp-daily-bonus-card">
+          <div class="fp-daily-bonus-top">
+            <strong>🎁 Bonus Diario</strong>
+            <span id="fp-streak-badge" class="fp-streak-badge">🔥 Racha: 0 días</span>
+          </div>
+          <button type="button" id="btn-3d-daily-bonus" class="btn btn-accent btn-xs" style="width:100%;">🎁 Reclamar Bonus Diario</button>
+        </div>
       </div>
       <div class="fp-drawer-section">
         <div class="fp-drawer-title">🪪 Tu nombre de viajero</div>

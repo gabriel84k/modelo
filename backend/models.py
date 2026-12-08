@@ -665,6 +665,8 @@ class VisitorPresence(BaseModel):
     achievements: List[str] = Field(default_factory=list)
     fish_caught: int = 0
     total_collected: int = 0
+    streak_days: int = 0
+    last_daily_bonus_ts: float = 0.0
 
 
 class VisitorPresenceRequest(BaseModel):
@@ -738,6 +740,10 @@ class DailyRelic(BaseModel):
 
 
 class VisitorRelicClaimRequest(BaseModel):
+    visitor_id: str = Field(..., min_length=1, max_length=64)
+
+
+class VisitorDailyBonusRequest(BaseModel):
     visitor_id: str = Field(..., min_length=1, max_length=64)
 
 

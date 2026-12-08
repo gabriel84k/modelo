@@ -2906,6 +2906,13 @@ function triggerCommunityCelebration() {
 }
 
 function update3DGameplayHud(snap = state.snapshot, selfOverride = null) {
+  // Update live 3D explorers pill in main 2D topbar
+  const liveCountEl = $("live-3d-count");
+  if (liveCountEl) {
+    const activeCount = Array.isArray(snap?.visitors) ? snap.visitors.length : 0;
+    liveCountEl.textContent = `👥 ${activeCount} en 3D`;
+  }
+
   // Community Goal HUD Pill & Fireworks trigger on completion
   const cg = snap?.community_goal;
   if (cg) {
@@ -2963,6 +2970,18 @@ function update3DGameplayHud(snap = state.snapshot, selfOverride = null) {
     if (me.mount) {
       syncMountUiState(me.mount);
     }
+
+    // Daily Bonus Streak Card
+    const streakDays = Number(me.streak_days || 0);
+    const streakEl = $("fp-streak-badge");
+    if (streakEl) streakEl.textContent = `🔥 Racha: ${streakDays} ${streakDays === 1 ? "día" : "días"}`;
+    const bonusBtn = $("btn-3d-daily-bonus");
+    if (bonusBtn) {
+      const lastTs = Number(me.last_daily_bonus_ts || 0);
+      const claimed = lastTs > 0 && Date.now() / 1000 - lastTs < 20 * 3600;
+      bonusBtn.disabled = claimed;
+      bonusBtn.textContent = claimed ? "✅ Bonus reclamado hoy" : "🎁 Reclamar Bonus Diario";
+    }
   }
   updateRelicRadarPill(snap);
 
@@ -2992,10 +3011,11 @@ function update3DGameplayHud(snap = state.snapshot, selfOverride = null) {
     } else {
       lbList.innerHTML = lb
         .slice(0, 6)
-        .map(
-          (row, idx) =>
-            `<div class="fp-leader-item"><span>#${idx + 1} ${escapeHtml(row.name || "Viajero")} <small style="opacity:.7">(${escapeHtml(row.rank || "")})</small></span><span class="fp-mission-reward">${Number(row.points || 0)} pts</span></div>`
-        )
+        .map((row, idx) => {
+          const st = Number(row.streak_days || 0);
+          const streakTag = st >= 2 ? ` <span style="color:#fb923c;font-weight:700">🔥x${st}</span>` : "";
+          return `<div class="fp-leader-item"><span>#${idx + 1} ${escapeHtml(row.name || "Viajero")}${streakTag} <small style="opacity:.7">(${escapeHtml(row.rank || "")})</small></span><span class="fp-mission-reward">${Number(row.points || 0)} pts</span></div>`;
+        })
         .join("");
     }
   }
@@ -3822,6 +3842,27 @@ document.querySelectorAll(".fp-pet-btn").forEach((btn) => {
       showToast(err.message, "error");
     }
   });
+});
+
+$("live-3d-count")?.addEventListener("click", () => {
+  $("btn-enter-3d")?.click();
+});
+
+$("btn-3d-daily-bonus")?.addEventListener("click", async () => {
+  try {
+    const res = await apiJson("/api/visitor/daily-bonus", {
+      method: "POST",
+      body: JSON.stringify({ visitor_id: myVisitorId }),
+    });
+    if (res?.profile) update3DGameplayHud(state.snapshot, res.profile);
+    ambientAudio.playChime("fireworks");
+    world3dInstance?.triggerFireworks?.();
+    const pts = res?.points_awarded ? ` (+${res.points_awarded} pts)` : "";
+    showToast(`🎁 ${res?.reward_text || "¡Bonus diario reclamado!"}${pts}`, "success");
+    showAchievementToasts(res?.new_achievements);
+  } catch (err) {
+    showToast(err.message, "error");
+  }
 });
 
 $("hud-3d-relic")?.addEventListener("click", () => {

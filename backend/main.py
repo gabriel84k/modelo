@@ -43,6 +43,7 @@ from .models import (
     VisitorBuildRequest,
     VisitorCollectRequest,
     VisitorCosmeticRequest,
+    VisitorDailyBonusRequest,
     VisitorDonateRequest,
     VisitorEmoteRequest,
     VisitorInteractRequest,
@@ -584,6 +585,14 @@ async def visitor_social_citizen_endpoint(req: VisitorSocialCitizenRequest) -> D
 async def claim_daily_relic_endpoint(req: VisitorRelicClaimRequest) -> Dict[str, Any]:
     try:
         return simulation.claim_daily_relic(req.visitor_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/visitor/daily-bonus")
+async def claim_daily_bonus_endpoint(req: VisitorDailyBonusRequest) -> Dict[str, Any]:
+    try:
+        return simulation.claim_daily_bonus(req.visitor_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
