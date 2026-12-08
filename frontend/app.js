@@ -453,6 +453,7 @@ function applySnapshot(snap) {
   }
 
   state.snapshot = snap;
+  checkNewNewspaperEdition(snap);
   renderer.setSnapshot(snap);
   if (snap.visitor) update3DHudFromVisitor(snap.visitor);
   update3DGameplayHud(snap);
@@ -2876,6 +2877,22 @@ async function handle3DInteract(action, being) {
   }
 }
 
+let lastSeenNewspaperDay = null;
+function checkNewNewspaperEdition(snap) {
+  const papers = snap?.civilization?.newspapers;
+  if (!Array.isArray(papers) || !papers.length) return;
+  let maxDay = 0;
+  for (let i = 0; i < papers.length; i++) {
+    const d = Number(papers[i]?.day || 0);
+    if (d > maxDay) maxDay = d;
+  }
+  if (maxDay <= 0) return;
+  if (lastSeenNewspaperDay !== null && maxDay > lastSeenNewspaperDay) {
+    showToast(`📰 ¡Nueva edición de El Eco de Alba — Día ${maxDay}!`, "info");
+  }
+  lastSeenNewspaperDay = maxDay;
+}
+
 function getSelfVisitor(snap = state.snapshot) {
   const list = snap?.visitors || [];
   return list.find((v) => v?.id === myVisitorId) || snap?.visitor || null;
@@ -2937,6 +2954,7 @@ function update3DGameplayHud(snap = state.snapshot, selfOverride = null) {
     document.querySelectorAll(".fp-cosmetic-btn[data-cosmetic]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.cosmetic === activeCos);
     });
+    world3dInstance?.setLocalCosmetic?.(activeCos);
     const activePet = me.pet || "none";
     document.querySelectorAll(".fp-pet-btn").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.pet === activePet);
@@ -3301,6 +3319,24 @@ function toggleLantern3D() {
   ambientAudio.playChime("collect");
 }
 
+function toggleCameraView3D() {
+  if (!world3dInstance) return;
+  const third = world3dInstance.toggleCameraView();
+  const btn = $("btn-3d-camera");
+  if (btn) btn.textContent = third ? "🎥 3ªP" : "🎥 1ªP";
+  ambientAudio.playChime("collect");
+}
+
+function toggleHelpModal3D(forceState = null) {
+  const modal = $("fp-help-modal");
+  if (!modal) return;
+  const show = forceState !== null ? Boolean(forceState) : modal.classList.contains("hidden");
+  modal.classList.toggle("hidden", !show);
+  if (show && document.pointerLockElement) {
+    document.exitPointerLock?.();
+  }
+}
+
 async function citizenSocial3D(action, being) {
   if (!being?.id) return;
   try {
@@ -3415,12 +3451,14 @@ $("btn-enter-3d")?.addEventListener("click", async () => {
         sendVisitorPresence(true, x, y, yaw);
         updateRaceHudAndCheck(x, y);
         updateRelicRadarPill(state.snapshot);
+        const nearFire = Boolean(world3dInstance?.isNearCampfire?.());
+        $("hud-3d-campfire")?.classList.toggle("hidden", !nearFire);
         ambientAudio.update(
           x,
           y,
           state.snapshot?.world_width || 1200,
           state.snapshot?.world_height || 800,
-          Boolean(world3dInstance?.isNearCampfire?.())
+          nearFire
         );
       },
       onNearestChange: (being) => {
@@ -3449,6 +3487,8 @@ $("btn-enter-3d")?.addEventListener("click", async () => {
       onCitizenSocial: (action, being) => citizenSocial3D(action, being),
       onToggleLantern: () => toggleLantern3D(),
       onPlayLute: () => playLute3D(),
+      onToggleCamera: () => toggleCameraView3D(),
+      onToggleHelp: () => toggleHelpModal3D(),
       onNearestCollectibleChange: (col) => {
         const bar = $("fp-collect-bar");
         if (!bar) return;
@@ -3503,6 +3543,10 @@ $("btn-exit-3d")?.addEventListener("click", async () => {
   $("fp-missions-drawer")?.classList.add("hidden");
   $("fp-visitor-chat-box")?.classList.add("hidden");
   $("fp-build-popover")?.classList.add("hidden");
+  $("fp-help-modal")?.classList.add("hidden");
+  $("hud-3d-campfire")?.classList.add("hidden");
+  const camBtn = $("btn-3d-camera");
+  if (camBtn) camBtn.textContent = "🎥 1ªP";
   stopLocalRace();
   stopFishingMinigame();
   ambientAudio.setEnabled(false);
@@ -3522,6 +3566,17 @@ $("btn-3d-quality")?.addEventListener("click", () => {
 });
 
 $("btn-3d-lantern")?.addEventListener("click", () => toggleLantern3D());
+$("btn-3d-camera")?.addEventListener("click", () => toggleCameraView3D());
+$("btn-3d-help")?.addEventListener("click", () => toggleHelpModal3D());
+$("fp-help-close")?.addEventListener("click", () => toggleHelpModal3D(false));
+$("fp-help-modal")?.addEventListener("click", (e) => {
+  if (e.target === $("fp-help-modal")) toggleHelpModal3D(false);
+});
+window.addEventListener("keydown", (e) => {
+  if (e.code === "Escape" && !$("fp-help-modal")?.classList.contains("hidden")) {
+    toggleHelpModal3D(false);
+  }
+});
 $("btn-3d-lute")?.addEventListener("click", () => playLute3D());
 $("fp-btn-citizen-greet")?.addEventListener("click", () => {
   const near = world3dInstance?.getNearestLivingBeing?.(65);

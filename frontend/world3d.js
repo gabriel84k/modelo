@@ -595,6 +595,10 @@ export class World3DMode {
     this._touchSprint = false;
     this._jumpOffset = 0;
     this._jumpVel = 0;
+    this._thirdPerson = false;
+    this._camDist = 0.0;
+    this._localAvatar = null;
+    this._localCosmetic = "none";
 
     // Dynamic world elements (animated each frame)
     this.waterShaderMats = [];
@@ -730,6 +734,9 @@ export class World3DMode {
     this._touchSprint = false;
     this._jumpOffset = 0;
     this._jumpVel = 0;
+    this._thirdPerson = false;
+    this._camDist = 0.0;
+    this._localAvatar = null;
     this.staticSignature = "";
     this._terrainMeta = null;
     this._bridges = [];
@@ -1625,8 +1632,30 @@ export class World3DMode {
   setPlayerMount(mount) {
     const m = mount === "horse" || mount === "boat" ? mount : "none";
     this.playerMount = m;
-    if (this._fpHorseView) this._fpHorseView.visible = m === "horse";
-    if (this._fpBoatView) this._fpBoatView.visible = m === "boat";
+    if (this._fpHorseView) this._fpHorseView.visible = m === "horse" && this._camDist <= 0.6;
+    if (this._fpBoatView) this._fpBoatView.visible = m === "boat" && this._camDist <= 0.6;
+    if (this._localAvatar) {
+      this._syncVisitorCosmeticAndBubble(this._localAvatar, { cosmetic: this._localCosmetic, mount: m });
+    }
+  }
+
+  toggleCameraView() {
+    this._thirdPerson = !this._thirdPerson;
+    return this._thirdPerson;
+  }
+
+  isThirdPerson() {
+    return this._thirdPerson;
+  }
+
+  setLocalCosmetic(cosmetic) {
+    this._localCosmetic = cosmetic || "none";
+    if (this._localAvatar) {
+      this._syncVisitorCosmeticAndBubble(this._localAvatar, {
+        cosmetic: this._localCosmetic,
+        mount: this.playerMount,
+      });
+    }
   }
 
   _initMountViewmodels() {
@@ -2009,6 +2038,24 @@ export class World3DMode {
     this._relicMesh = relicGrp;
     this._relicOrb = rOrb;
     this._relicRing = rRing;
+
+    // Pre-allocated Reusable Local Player Avatar for 3rd-Person View (hidden in 1st person)
+    const localAv = this._createVisitorAvatarMesh({
+      name: "Tú",
+      color: "#38bdf8",
+      is_admin: false,
+      cosmetic: this._localCosmetic,
+      mount: this.playerMount,
+    });
+    const avBody = localAv.userData.avatarBody;
+    if (avBody) {
+      for (const ch of avBody.children) {
+        if (ch.isSprite) ch.visible = false;
+      }
+    }
+    localAv.visible = false;
+    this.scene.add(localAv);
+    this._localAvatar = localAv;
 
     // 3D Moon
     this.moonMesh = new THREE.Group();
@@ -4777,6 +4824,8 @@ export class World3DMode {
     let targetVx = 0;
     let targetVy = 0;
     let sprint = 1.0;
+    const nearCampfireNow = this.isNearCampfire();
+    const stamRecov = nearCampfireNow ? 0.48 : 0.22;
     if (!this.jailed && !typing) {
       let forward = 0;
       let strafe = 0;
@@ -4796,7 +4845,7 @@ export class World3DMode {
         } else {
           this._sprinting = false;
           sprint = 1.0;
-          this._stamina = Math.min(1.0, this._stamina + 0.22 * dt);
+          this._stamina = Math.min(1.0, this._stamina + stamRecov * dt);
         }
         const mountMult = this.playerMount === "horse" ? 1.9 : this.playerMount === "boat" ? 1.75 : 1.0;
         const speed2d = 128 * sprint * mountMult;
@@ -4807,11 +4856,11 @@ export class World3DMode {
         targetVy = (-Math.cos(this.yaw) * nf - Math.sin(this.yaw) * ns) * speed2d;
       } else {
         this._sprinting = false;
-        this._stamina = Math.min(1.0, this._stamina + 0.22 * dt);
+        this._stamina = Math.min(1.0, this._stamina + stamRecov * dt);
       }
     } else {
       this._sprinting = false;
-      this._stamina = Math.min(1.0, this._stamina + 0.22 * dt);
+      this._stamina = Math.min(1.0, this._stamina + stamRecov * dt);
     }
 
     // Dynamic FOV lerp for Sprint + Stamina Bar update
@@ -5014,8 +5063,49 @@ export class World3DMode {
       }
     }
 
-    // 5. Position camera on sculpted terrain / bridges with smooth head-bob & jump
-    this.camera.position.set(player3X, this._smoothEyeY + headBobOffset + this._jumpOffset, player3Z);
+    // 5. Smooth 1st / 3rd Person Camera Positioning + Local Avatar sync
+    const targetCamDist = this._thirdPerson ? 6.2 : 0.0;
+    this._camDist += (targetCamDist - this._camDist) * Math.min(1, dt * 10);
+    const inThirdPerson = this._camDist > 0.6;
+
+    if (this._fpHorseView) this._fpHorseView.visible = !inThirdPerson && this.playerMount === "horse";
+    if (this._fpBoatView) this._fpBoatView.visible = !inThirdPerson && this.playerMount === "boat";
+    if (this._lanternGroup) this._lanternGroup.visible = !inThirdPerson && this._lanternOn;
+
+    if (this._localAvatar) {
+      this._localAvatar.visible = inThirdPerson;
+      if (inThirdPerson) {
+        this._localAvatar.position.set(player3X, basePlayerY + this._jumpOffset, player3Z);
+        this._localAvatar.rotation.y = this.yaw + Math.PI;
+        const avAura = this._localAvatar.userData.cosmetics?.auraRing;
+        if (avAura && avAura.visible) {
+          avAura.rotation.z = this.elapsed * 1.4;
+          avAura.position.y = 0.28 + Math.sin(this.elapsed * 2.8) * 0.10;
+        }
+        const mountLegs = this._localAvatar.userData.mounts?.horseMount?.userData?.legs;
+        if (mountLegs && this.playerMount === "horse") {
+          const swing = moving ? Math.sin(this.walkPhase * 1.2) * 0.55 : 0;
+          mountLegs[0].rotation.x = swing;
+          mountLegs[1].rotation.x = -swing;
+          mountLegs[2].rotation.x = -swing;
+          mountLegs[3].rotation.x = swing;
+        }
+      }
+    }
+
+    let camX = player3X;
+    let camZ = player3Z;
+    let camY = this._smoothEyeY + headBobOffset + this._jumpOffset;
+    if (this._camDist > 0.02) {
+      const cosP = Math.cos(this.pitch);
+      camX = player3X + Math.sin(this.yaw) * cosP * this._camDist;
+      camZ = player3Z + Math.cos(this.yaw) * cosP * this._camDist;
+      camY = this._smoothEyeY + this._jumpOffset - Math.sin(this.pitch) * this._camDist;
+      const groundAtCam = this.getTerrainHeight(camX / WORLD_TO_3D, camZ / WORLD_TO_3D);
+      if (camY < groundAtCam + 0.8) camY = groundAtCam + 0.8;
+    }
+
+    this.camera.position.set(camX, camY, camZ);
     this.camera.rotation.order = "YXZ";
     this.camera.rotation.y = this.yaw;
     this.camera.rotation.x = this.pitch;
@@ -5276,6 +5366,12 @@ export class World3DMode {
         }
       } else if (e.code === "Space") {
         this.triggerJump();
+      } else if (e.code === "KeyV") {
+        this.callbacks.onToggleCamera?.();
+      } else if (e.key === "?") {
+        e.preventDefault();
+        if (document.pointerLockElement) document.exitPointerLock?.();
+        this.callbacks.onToggleHelp?.();
       }
     };
     this._onKeyUp = (e) => this.keys.delete(e.code);
