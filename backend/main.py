@@ -107,12 +107,33 @@ async def auth_logout(response: Response) -> Dict[str, Any]:
     return {"ok": True, "is_admin": not is_auth_enabled(), "auth_enabled": is_auth_enabled()}
 
 
+def _sanitize_world_for_guest(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Oculta detalles de configuración de IA para usuarios invitados."""
+    if "ai_config" in payload and isinstance(payload["ai_config"], dict):
+        connected = bool(payload["ai_config"].get("connected", False))
+        payload["ai_config"] = {
+            "provider": "protected",
+            "base_url": "",
+            "model": "",
+            "has_api_key": False,
+            "connected": connected,
+            "status_message": "Protegido (solo Administrador)",
+            "backup_base_url": "",
+            "backup_model": "",
+            "has_backup_api_key": False,
+            "active_model": "",
+        }
+    return payload
+
+
 # ------------------------------------------------------------------
 # WebSocket optimizado (~3 Hz): estado completo al conectar/cambios + deltas livianos
 # ------------------------------------------------------------------
 @app.websocket("/ws")
 async def world_websocket(websocket: WebSocket) -> None:
     await websocket.accept()
+    from .auth import COOKIE_NAME, verify_session_token
+    ws_is_admin = (not is_auth_enabled()) or verify_session_token(websocket.cookies.get(COOKIE_NAME))
     last_sig = None
     ticks_since_full = 0
     try:
@@ -121,6 +142,8 @@ async def world_websocket(websocket: WebSocket) -> None:
             if last_sig is None or sig != last_sig or ticks_since_full >= 45:
                 payload = simulation.get_snapshot().model_dump()
                 payload["type"] = "full"
+                if not ws_is_admin:
+                    _sanitize_world_for_guest(payload)
                 await websocket.send_json(payload)
                 last_sig = sig
                 ticks_since_full = 0
@@ -140,9 +163,12 @@ async def world_websocket(websocket: WebSocket) -> None:
 # ------------------------------------------------------------------
 # Endpoints REST del Mundo y Simulación
 # ------------------------------------------------------------------
-@app.get("/api/world", response_model=WorldSnapshot)
-async def get_world() -> WorldSnapshot:
-    return simulation.get_snapshot()
+@app.get("/api/world")
+async def get_world(request: Request) -> Dict[str, Any]:
+    payload = simulation.get_snapshot().model_dump()
+    if not is_admin_request(request):
+        _sanitize_world_for_guest(payload)
+    return payload
 
 
 @app.post("/api/sim/control", response_model=WorldSnapshot, dependencies=[Depends(require_admin)])
