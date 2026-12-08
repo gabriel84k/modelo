@@ -590,6 +590,9 @@ class WorldSimulation:
             being.memories = being.memories[-25:]
 
     def _record_role_experience(self, being: Being, action: str) -> None:
+        if being.role == "Guardia" or being.circumstances.origin == "Guardia del Ayuntamiento":
+            being.role = "Guardia"
+            return
         if action not in ACTION_TO_ROLE:
             return
         counts = self._action_counts.setdefault(being.id, {})
@@ -3315,7 +3318,7 @@ class WorldSimulation:
     # Viajero 3D, Karma, Ayuntamiento y Guardia del Pueblo
     # ------------------------------------------------------------------
     def _ensure_town_hall_and_guards(self, living: List[Being]) -> List[Being]:
-        """Garantiza que exista el Ayuntamiento y al menos 2 Guardias protegiendo la aldea."""
+        """Garantiza que exista el Ayuntamiento y exactamente 2 Guardias protegiendo la aldea."""
         if not any(b.id == "town_hall" for b in self.civilization.buildings):
             self.civilization.buildings.append(
                 Building(
@@ -3329,7 +3332,19 @@ class WorldSimulation:
                     built_by="Consejo Fundador",
                 )
             )
-        guards = [b for b in living if b.role == "Guardia"]
+        # Restaurar rol Guardia si alguno tenía origen Guardia del Ayuntamiento
+        guards: List[Being] = []
+        for b in living:
+            if b.role == "Guardia" or b.circumstances.origin == "Guardia del Ayuntamiento":
+                b.role = "Guardia"
+                guards.append(b)
+
+        # Limpiar guardias duplicados sobrantes (si un bug previo generó más de 2)
+        if len(guards) > 2:
+            for extra_g in guards[2:]:
+                self.beings.pop(extra_g.id, None)
+            guards = guards[:2]
+
         if len(guards) < 2 and len(living) < MAX_LIVING_BEINGS:
             needed = 2 - len(guards)
             guard_names = ["Capitán Vargas", "Guardia Sofía", "Centinela Cruz", "Guardia Bruno"]

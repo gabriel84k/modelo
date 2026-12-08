@@ -1598,6 +1598,18 @@ export class WorldRenderer {
           ctx.beginPath();
           ctx.arc(0, -12, 4.5, 0, Math.PI * 2);
           ctx.fill();
+        } else if (kind === "town_hall") {
+          // Ayuntamiento azul y dorado con escudo
+          ctx.fillStyle = "#e2e8f0";
+          roundRectPath(ctx, -28, -16, 56, 34, 5);
+          ctx.fill();
+          ctx.fillStyle = "#1d4ed8";
+          roundRectPath(ctx, -31, -22, 62, 16, 6);
+          ctx.fill();
+          ctx.fillStyle = "#fbbf24";
+          ctx.beginPath();
+          ctx.arc(0, -14, 5, 0, Math.PI * 2);
+          ctx.fill();
         } else {
           // houses / generic cozy building
           this._drawCottage(ctx, -22, -18, 44, 34, "#0f766e", nightFactor);
