@@ -3441,3 +3441,191 @@ body.guest-mode a[href*="/api/civilization/export-wisdom"] {
 #world-3d-overlay .hud-3d-pill {
   background-color: rgba(11, 18, 32, 0.86);
 }
+
+/* ===== Fullscreen (F11) & Pseudo-Fullscreen (iOS Safari fallback) ===== */
+body.pseudo-fullscreen,
+body:fullscreen {
+  overflow: hidden !important;
+}
+body.pseudo-fullscreen .app-shell {
+  position: fixed !important;
+  inset: 0 !important;
+  height: 100dvh !important;
+  width: 100vw !important;
+  z-index: 9000;
+}
+body.pseudo-fullscreen .sidebar {
+  display: none !important;
+}
+body.pseudo-fullscreen .canvas-stage {
+  flex: 1 1 auto !important;
+  height: calc(100dvh - 48px) !important;
+  min-height: 0 !important;
+}
+
+/* ===== Mobile-First Clean Layout (2D & 3D, zero overlapping labels) ===== */
+@media (max-width: 768px) {
+  /* 2D Topbar: compact single scrollable strip so it NEVER swallows half the phone screen */
+  .topbar {
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    height: 48px !important;
+    min-height: 48px !important;
+    padding: 4px 8px !important;
+    gap: 6px !important;
+    align-items: center !important;
+  }
+  .topbar::-webkit-scrollbar {
+    display: none;
+  }
+  .topbar-left,
+  .topbar-center,
+  .topbar-right {
+    flex-shrink: 0;
+    gap: 5px !important;
+  }
+  .brand h1 {
+    font-size: 13px !important;
+    white-space: nowrap;
+  }
+  .brand-sub,
+  .hide-sm {
+    display: none !important;
+  }
+  .world-pill {
+    font-size: 11px !important;
+    padding: 3px 8px !important;
+    white-space: nowrap;
+  }
+  .topbar .btn,
+  .live-3d-pill {
+    padding: 5px 8px !important;
+    font-size: 12px !important;
+    white-space: nowrap;
+  }
+
+  /* 2D World Stage: give the map generous breathing room on phones */
+  .canvas-stage {
+    height: 62dvh !important;
+    min-height: 320px !important;
+    flex: none !important;
+  }
+  .sidebar {
+    min-height: 360px !important;
+  }
+
+  /* 3D HUD Mobile: clean 2-strip top layout, zero overlap with radar or center view */
+  .fp-hud-top {
+    flex-direction: column-reverse !important;
+    align-items: stretch !important;
+    padding: 6px 8px !important;
+    gap: 5px !important;
+    pointer-events: none;
+  }
+  .fp-hud-right {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 4px !important;
+    width: 100% !important;
+    pointer-events: auto;
+    padding-bottom: 2px;
+  }
+  .fp-hud-right::-webkit-scrollbar {
+    display: none;
+  }
+  .fp-hud-right .btn,
+  .fp-hud-right .fp-fps-badge {
+    flex-shrink: 0 !important;
+    padding: 4px 7px !important;
+    font-size: 11px !important;
+    white-space: nowrap;
+  }
+
+  .fp-hud-left {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: flex-start !important;
+    gap: 4px !important;
+    max-width: calc(100vw - 96px) !important;
+    pointer-events: auto;
+  }
+  .fp-hud-left .fp-pill {
+    font-size: 11px !important;
+    padding: 3px 7px !important;
+    max-width: 100%;
+    flex-wrap: wrap;
+    gap: 4px !important;
+  }
+  /* Hide verbose backpack counts in top bar on phones (available in Misiones drawer) */
+  #fp-backpack,
+  .fp-hud-left .fp-pill-sep:nth-of-type(3) {
+    display: none !important;
+  }
+
+  /* Hide top compass on phones (circular radar already shows North & keeps center clear) */
+  #fp-compass,
+  .fp-compass {
+    display: none !important;
+  }
+
+  /* Compact 3D Radar tucked cleanly under the top action bar on right */
+  #minimap-3d,
+  .minimap-3d {
+    width: 78px !important;
+    height: 78px !important;
+    top: 46px !important;
+    right: 8px !important;
+  }
+
+  /* Race & Alert pills positioned cleanly below top HUD */
+  #hud-3d-race,
+  .fp-race-pill {
+    top: 132px !important;
+    font-size: 11px !important;
+    padding: 4px 10px !important;
+  }
+  #fp-alert-banner,
+  .fp-alert-banner {
+    top: 132px !important;
+    font-size: 11px !important;
+    padding: 5px 10px !important;
+    max-width: 92vw !important;
+  }
+
+  /* Contextual interaction prompts lifted cleanly above mobile joystick */
+  #fp-interact-bar,
+  #fp-citizen-prompt,
+  #fp-collect-bar {
+    bottom: 146px !important;
+    max-width: 92vw !important;
+    font-size: 12px !important;
+  }
+  #fp-fishing-bar {
+    bottom: 146px !important;
+    width: min(92vw, 320px) !important;
+  }
+
+  /* Full-width readable 3D drawer on phones */
+  #fp-missions-drawer,
+  .fp-missions-drawer {
+    left: 8px !important;
+    right: 8px !important;
+    top: 50px !important;
+    width: auto !important;
+    max-width: none !important;
+    max-height: 76dvh !important;
+  }
+
+  /* Mobile touch controls: ergonomic corners with clean spacing */
+  #fp-touch-controls {
+    bottom: 12px !important;
+    left: 10px !important;
+    right: 10px !important;
+  }
+}

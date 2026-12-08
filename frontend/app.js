@@ -3607,6 +3607,62 @@ $("btn-3d-quality")?.addEventListener("click", () => {
 $("btn-3d-lantern")?.addEventListener("click", () => toggleLantern3D());
 $("btn-3d-camera")?.addEventListener("click", () => toggleCameraView3D());
 $("btn-3d-help")?.addEventListener("click", () => toggleHelpModal3D());
+
+// --- Pantalla Completa (F11) para 2D y 3D (con fallback para iOS/Safari) ---
+function isFullscreenActive() {
+  return Boolean(
+    document.fullscreenElement ||
+      document.webkitFullscreenElement ||
+      document.body.classList.contains("pseudo-fullscreen")
+  );
+}
+
+function syncFullscreenButtons() {
+  const active = isFullscreenActive();
+  const btn2d = $("btn-fullscreen");
+  if (btn2d) {
+    btn2d.innerHTML = active
+      ? `🗗 <span class="hide-sm">Salir</span>`
+      : `⛶ <span class="hide-sm">Pantalla</span>`;
+  }
+  const btn3d = $("btn-3d-fullscreen");
+  if (btn3d) {
+    btn3d.textContent = active ? "🗗" : "⛶";
+    btn3d.title = active ? "Salir de pantalla completa" : "Pantalla completa (F11)";
+  }
+  // Recalcular dimensiones del canvas 2D y 3D limpiamente
+  setTimeout(() => {
+    renderer.resize();
+    window.dispatchEvent(new Event("resize"));
+  }, 80);
+}
+
+async function toggleFullscreen() {
+  const el = document.documentElement;
+  try {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen();
+    } else if (document.webkitFullscreenElement) {
+      document.webkitExitFullscreen?.();
+    } else if (document.body.classList.contains("pseudo-fullscreen")) {
+      document.body.classList.remove("pseudo-fullscreen");
+    } else if (el.requestFullscreen) {
+      await el.requestFullscreen();
+    } else if (el.webkitRequestFullscreen) {
+      el.webkitRequestFullscreen();
+    } else {
+      document.body.classList.add("pseudo-fullscreen");
+    }
+  } catch (_) {
+    document.body.classList.toggle("pseudo-fullscreen");
+  }
+  syncFullscreenButtons();
+}
+
+$("btn-fullscreen")?.addEventListener("click", () => toggleFullscreen());
+$("btn-3d-fullscreen")?.addEventListener("click", () => toggleFullscreen());
+document.addEventListener("fullscreenchange", syncFullscreenButtons);
+document.addEventListener("webkitfullscreenchange", syncFullscreenButtons);
 $("fp-help-close")?.addEventListener("click", () => toggleHelpModal3D(false));
 $("fp-help-modal")?.addEventListener("click", (e) => {
   if (e.target === $("fp-help-modal")) toggleHelpModal3D(false);
