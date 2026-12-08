@@ -753,12 +753,55 @@
       <div class="fp-hud-left">
         <div class="fp-pill">🕶️ <strong>Primera Persona 3D</strong> · <span id="fp-controls-hint">Clic para mirar · WASD mover · Shift correr</span></div>
         <div class="fp-pill">⚖️ Karma: <strong id="fp-karma">0</strong> · <span id="fp-wanted">Pacífico</span></div>
+        <div class="fp-pill fp-gameplay-pill" id="fp-gameplay-pill">
+          <span>🏆 <strong id="fp-rank">Viajero</strong> · <strong id="fp-points">0</strong> pts</span>
+          <span class="fp-pill-sep">|</span>
+          <span title="Tu Mochila">🎒 <span id="fp-backpack">🐟 0 · 🌿 0 · 🪵 0 · 💎 0</span></span>
+          <button type="button" id="fp-btn-missions" class="btn btn-secondary btn-xs">🎯 Misiones</button>
+          <button type="button" id="fp-btn-donate" class="btn btn-secondary btn-xs" title="Donar un recurso de tu mochila para ayudar a la aldea">💝 Donar</button>
+        </div>
       </div>
       <button type="button" id="btn-exit-3d" class="btn btn-secondary btn-sm">🗺️ Volver a 2D</button>
     </div>
 
+    <!-- Drawer compacto: Misiones, Ranking y Cosméticos 3D -->
+    <div id="fp-missions-drawer" class="fp-missions-drawer hidden">
+      <div class="fp-drawer-head">
+        <strong>🎯 Misiones, Ranking y Cosméticos 3D</strong>
+        <button type="button" id="fp-missions-close" class="btn-icon" aria-label="Cerrar">✕</button>
+      </div>
+      <div class="fp-drawer-section">
+        <div class="fp-drawer-title">🎯 Misiones Activas</div>
+        <div id="fp-missions-list" class="fp-drawer-list">
+          <div class="fp-empty">Cargando misiones...</div>
+        </div>
+      </div>
+      <div class="fp-drawer-section">
+        <div class="fp-drawer-title">🏆 Ranking de Viajeros</div>
+        <div id="fp-leaderboard-list" class="fp-drawer-list">
+          <div class="fp-empty">Sin viajeros en el ranking aún</div>
+        </div>
+      </div>
+      <div class="fp-drawer-section">
+        <div class="fp-drawer-title">✨ Cosméticos 3D</div>
+        <div id="fp-cosmetics-grid" class="fp-cosmetics-grid">
+          <button type="button" class="fp-cosmetic-btn active" data-cosmetic="none">Ninguno</button>
+          <button type="button" class="fp-cosmetic-btn" data-cosmetic="hat">👒 Sombrero (30 pts)</button>
+          <button type="button" class="fp-cosmetic-btn" data-cosmetic="cape">🦸 Capa (80 pts)</button>
+          <button type="button" class="fp-cosmetic-btn" data-cosmetic="aura">✨ Aura (160 pts)</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Banner de Arresto / Persecución -->
     <div id="fp-alert-banner" class="fp-alert-banner hidden"></div>
+
+    <!-- Prompt compacto de Recolección -->
+    <div id="fp-collect-bar" class="fp-collect-bar hidden">
+      <button type="button" id="fp-btn-collect" class="btn btn-accent btn-sm">
+        ✨ <strong>[C]</strong> Recolectar <span id="fp-collect-label">Recurso</span>
+      </button>
+    </div>
 
     <!-- Prompt de Interacción Cara a Cara -->
     <div id="fp-interact-bar" class="fp-interact-bar hidden">
@@ -784,6 +827,47 @@
         <input id="fp-chat-input" type="text" placeholder="Decile algo cara a cara..." maxlength="400" autocomplete="off" />
         <button type="submit" id="fp-chat-send" class="btn btn-primary btn-sm">Enviar</button>
       </form>
+    </div>
+
+    <!-- Chat de Proximidad entre Visitantes (0 tokens IA) -->
+    <div id="fp-visitor-chat-box" class="fp-visitor-chat-box hidden">
+      <div class="fp-chat-head">
+        <strong>💬 Chat Visitantes (Proximidad)</strong>
+        <button type="button" id="fp-visitor-chat-close" class="btn-icon">✕</button>
+      </div>
+      <form id="fp-visitor-chat-form" class="chat-form" style="padding:4px 0 0;">
+        <input id="fp-visitor-chat-input" type="text" placeholder="Saluda a otros viajeros en 3D..." maxlength="90" autocomplete="off" />
+        <button type="submit" class="btn btn-primary btn-sm">Enviar</button>
+      </form>
+    </div>
+
+    <!-- Popover compacto de Construcción 3D -->
+    <div id="fp-build-popover" class="fp-build-popover hidden">
+      <div class="fp-chat-head">
+        <strong>🏕️ Construir en tu ubicación</strong>
+        <button type="button" id="fp-build-close" class="btn-icon">✕</button>
+      </div>
+      <div class="fp-build-grid">
+        <button type="button" id="fp-build-campfire" class="btn btn-secondary btn-xs">🔥 Fogata (1🪵)</button>
+        <button type="button" id="fp-build-cabin" class="btn btn-secondary btn-xs">🏠 Cabaña (3🪵)</button>
+      </div>
+      <form id="fp-build-sign-form" class="chat-form" style="padding:6px 0 0;">
+        <input id="fp-sign-text" type="text" placeholder="Texto del cartel..." maxlength="60" autocomplete="off" />
+        <button type="submit" id="fp-build-sign" class="btn btn-primary btn-xs">🪧 Cartel (1🪵)</button>
+      </form>
+    </div>
+
+    <!-- Barra Social de Monturas, Construcción, Emotes y Chat de Visitantes -->
+    <div class="fp-social-bar">
+      <button type="button" id="fp-btn-mount-horse" class="btn btn-secondary btn-xs fp-mount-btn" title="Montar caballo [R]">🐎 Caballo</button>
+      <button type="button" id="fp-btn-mount-boat" class="btn btn-secondary btn-xs fp-mount-btn" title="Navegar en bote [R]">⛵ Bote</button>
+      <button type="button" id="fp-btn-build" class="btn btn-secondary btn-xs" title="Construir fogata, cartel o cabaña">🏕️ Construir</button>
+      <span class="fp-pill-sep">|</span>
+      <button type="button" class="fp-emote-btn" data-emote="👋" title="Saludar">👋</button>
+      <button type="button" class="fp-emote-btn" data-emote="🎉" title="Festejar">🎉</button>
+      <button type="button" class="fp-emote-btn" data-emote="😂" title="Reír">😂</button>
+      <button type="button" class="fp-emote-btn" data-emote="❤️" title="Amor">❤️</button>
+      <button type="button" id="fp-btn-visitor-chat" class="btn btn-secondary btn-xs">💬 [T] Chat Visitantes</button>
     </div>
 
     <!-- Controles táctiles D-pad para celulares -->

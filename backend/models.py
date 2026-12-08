@@ -636,6 +636,17 @@ class VisitorPresence(BaseModel):
     yaw: float = 0.0
     is_admin: bool = False
     color: str = "#38bdf8"
+    points: int = 0
+    rank: str = "Forastero"
+    cosmetic: str = "none"  # "none" | "hat" | "cape" | "aura"
+    inventory: Dict[str, int] = Field(
+        default_factory=lambda: {"fish": 0, "herbs": 0, "wood": 0, "treasures": 0}
+    )
+    chat_text: str = ""
+    chat_ttl: float = 0.0
+    emote: str = ""
+    emote_ttl: float = 0.0
+    mount: str = "none"  # "none" | "horse" | "boat"
 
 
 class VisitorPresenceRequest(BaseModel):
@@ -645,6 +656,76 @@ class VisitorPresenceRequest(BaseModel):
     y: Optional[float] = None
     yaw: Optional[float] = None
     name: Optional[str] = Field(default=None, max_length=28)
+
+
+class WorldCollectible(BaseModel):
+    id: str
+    kind: str  # "herbs" | "fish" | "treasure" | "wood"
+    label: str
+    x: float
+    y: float
+    points: int = 10
+
+
+class VisitorMission(BaseModel):
+    id: str
+    title: str
+    kind: str  # "herbs" | "fish" | "treasure" | "wood" | "donate"
+    target_count: int
+    reward_points: int
+
+
+class LeaderboardEntry(BaseModel):
+    visitor_id: str
+    name: str
+    points: int
+    rank: str
+    cosmetic: str
+
+
+class VisitorCollectRequest(BaseModel):
+    visitor_id: str = Field(..., min_length=4, max_length=36)
+    collectible_id: str = Field(..., min_length=1, max_length=32)
+
+
+class VisitorDonateRequest(BaseModel):
+    visitor_id: str = Field(..., min_length=4, max_length=36)
+    item: str = Field(..., min_length=1, max_length=20)  # "fish" | "herbs" | "wood" | "treasures"
+
+
+class VisitorEmoteRequest(BaseModel):
+    visitor_id: str = Field(..., min_length=4, max_length=36)
+    emote: Optional[str] = Field(default=None, max_length=8)
+    chat: Optional[str] = Field(default=None, max_length=90)
+
+
+class VisitorCosmeticRequest(BaseModel):
+    visitor_id: str = Field(..., min_length=4, max_length=36)
+    cosmetic: str = Field(..., min_length=1, max_length=16)  # "none" | "hat" | "cape" | "aura"
+
+
+class VisitorStructure(BaseModel):
+    id: str
+    kind: str  # "campfire" | "sign" | "cabin"
+    owner_id: str
+    owner_name: str
+    text: str = ""
+    x: float
+    y: float
+    created_at: str
+
+
+class VisitorMountRequest(BaseModel):
+    visitor_id: str = Field(..., min_length=4, max_length=36)
+    mount: str = Field(..., min_length=1, max_length=12)  # "none" | "horse" | "boat"
+
+
+class VisitorBuildRequest(BaseModel):
+    visitor_id: str = Field(..., min_length=4, max_length=36)
+    kind: str = Field(..., min_length=1, max_length=16)  # "campfire" | "sign" | "cabin"
+    text: Optional[str] = Field(default="", max_length=60)
+    x: float
+    y: float
 
 
 class WorldSnapshot(BaseModel):
@@ -663,6 +744,10 @@ class WorldSnapshot(BaseModel):
     civilization: CivilizationState = Field(default_factory=CivilizationState)
     visitor: VisitorState = Field(default_factory=VisitorState)
     visitors: List[VisitorPresence] = Field(default_factory=list)
+    collectibles: List[WorldCollectible] = Field(default_factory=list)
+    missions: List[VisitorMission] = Field(default_factory=list)
+    leaderboard: List[LeaderboardEntry] = Field(default_factory=list)
+    visitor_structures: List[VisitorStructure] = Field(default_factory=list)
 
 
 DISCOVERY_MILESTONES: List[tuple[float, str]] = [

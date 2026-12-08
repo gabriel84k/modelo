@@ -513,9 +513,15 @@ export class World3DMode {
     this.beingMeshes = new Map();
     this.wildlifeMeshes = new Map();
     this.visitorMeshes = new Map();
+    this.collectibleMeshes = new Map();
+    this.visitorStructureMeshes = new Map();
+    this.playerMount = "none"; // "none" | "horse" | "boat"
+    this._fpHorseView = null;
+    this._fpBoatView = null;
     this.selfVisitorId = callbacks.selfVisitorId || "";
     this.staticSignature = "";
     this.nearestBeing = null;
+    this.nearestCollectible = null;
     this.jailed = false;
 
     // Terrain & bridge metadata
@@ -622,7 +628,24 @@ export class World3DMode {
     }
     this.beingMeshes.clear();
     this.wildlifeMeshes.clear();
+    for (const mesh of this.visitorMeshes.values()) {
+      const spr = mesh.userData.bubbleSprite;
+      if (spr?.material?.map) spr.material.map.dispose();
+      spr?.material?.dispose?.();
+    }
     this.visitorMeshes.clear();
+    this.collectibleMeshes.clear();
+    for (const mesh of this.visitorStructureMeshes.values()) {
+      const spr = mesh.userData.labelSprite;
+      if (spr?.material?.map) spr.material.map.dispose();
+      spr?.material?.dispose?.();
+    }
+    this.visitorStructureMeshes.clear();
+    this.playerMount = "none";
+    this._fpHorseView = null;
+    this._fpBoatView = null;
+    this.nearestBeing = null;
+    this.nearestCollectible = null;
     this.clouds = [];
     this.weatherPoints = null;
     this.weatherData = [];
@@ -670,6 +693,14 @@ export class World3DMode {
       barrel: new THREE.CylinderGeometry(0.44, 0.42, 1.15, 10),
       dropSphere: new THREE.SphereGeometry(0.16, 6, 6),
       wheelTorus: new THREE.TorusGeometry(0.55, 0.08, 8, 16),
+      // Collectibles & Visitor Cosmetics (shared, zero per-frame allocations)
+      ringHalo: new THREE.TorusGeometry(0.95, 0.06, 8, 22),
+      hatBrim: new THREE.CylinderGeometry(0.92, 0.96, 0.08, 16),
+      hatCrown: new THREE.ConeGeometry(0.54, 0.62, 12),
+      capePlane: new THREE.BoxGeometry(0.95, 1.45, 0.08),
+      visitorBody: new THREE.CapsuleGeometry(0.62, 1.35, 6, 12),
+      visitorHead: new THREE.SphereGeometry(0.55, 14, 12),
+      adminCrown: new THREE.ConeGeometry(0.45, 0.55, 6),
     };
 
     // Shift grass & crop geometries so their origin sits at ground level (y = 0)
@@ -721,6 +752,26 @@ export class World3DMode {
       bikeFrame: new THREE.MeshStandardMaterial({ color: 0xe11d48, metalness: 0.5, roughness: 0.4 }),
       balloonCream: new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.62 }),
       jetDrop: new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.85 }),
+      // Collectibles & Cosmetics shared materials
+      herbGlow: new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x059669, emissiveIntensity: 0.65, roughness: 0.48 }),
+      herbRing: new THREE.MeshBasicMaterial({ color: 0x6ee7b7, transparent: true, opacity: 0.72 }),
+      fishGold: new THREE.MeshStandardMaterial({ color: 0xfbbf24, emissive: 0xd97706, emissiveIntensity: 0.45, metalness: 0.35, roughness: 0.35 }),
+      waterRing: new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.78 }),
+      chestWood: new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.72 }),
+      goldGlow: new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xeab308, emissiveIntensity: 0.75, metalness: 0.72, roughness: 0.28 }),
+      auraRing: new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.85 }),
+      hatMat: new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.82 }),
+      hatBand: new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45, metalness: 0.35 }),
+      capeMat: new THREE.MeshStandardMaterial({ color: 0x7c3aed, emissive: 0x4c1d95, emissiveIntensity: 0.25, roughness: 0.68 }),
+      adminCrownMat: new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xca8a04, emissiveIntensity: 0.45, metalness: 0.6, roughness: 0.25 }),
+      // Phase 2: Mounts & Visitor Structures shared materials
+      flameOuter: new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.90 }),
+      flameInner: new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.95 }),
+      fireGlow: new THREE.MeshBasicMaterial({ color: 0xfb923c, transparent: true, opacity: 0.35 }),
+      cabinRoof: new THREE.MeshStandardMaterial({ color: 0x9a3412, roughness: 0.82 }),
+      cabinWin: new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xf59e0b, emissiveIntensity: 1.1, roughness: 0.3 }),
+      boatWood: new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.80 }),
+      boatTrim: new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.72 }),
     };
 
     // Cache for dynamic per-color roof/tunic/hair materials so we never duplicate
@@ -1032,6 +1083,8 @@ export class World3DMode {
     this.scene.fog = new THREE.FogExp2(0x9bdaf9, 0.0036);
 
     this.camera = new THREE.PerspectiveCamera(66, w / h, 0.2, 540);
+    this.scene.add(this.camera);
+    this._initMountViewmodels();
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
     this.renderer.setSize(w, h);
     this.renderer.setPixelRatio(this._getTargetPixelRatio());
@@ -1075,6 +1128,70 @@ export class World3DMode {
     this.scene.add(this.staticGroup);
 
     this._initSkyAndWeather();
+  }
+
+  getPlayerPos() {
+    return { x: this.px, y: this.py };
+  }
+
+  setPlayerMount(mount) {
+    const m = mount === "horse" || mount === "boat" ? mount : "none";
+    this.playerMount = m;
+    if (this._fpHorseView) this._fpHorseView.visible = m === "horse";
+    if (this._fpBoatView) this._fpBoatView.visible = m === "boat";
+  }
+
+  _initMountViewmodels() {
+    if (!this.camera || !this.sharedGeos || !this.sharedMats) return;
+
+    // 1. First-person Horse neck + head + ears viewmodel (bottom-center of camera)
+    const horseView = new THREE.Group();
+    horseView.position.set(0, -1.06, -1.55);
+    const neck = new THREE.Mesh(this.sharedGeos.capsuleLimb, this.sharedMats.horseMount);
+    neck.scale.set(1.75, 1.35, 1.75);
+    neck.rotation.x = -0.35;
+    neck.position.set(0, -0.05, 0.25);
+    const head = new THREE.Mesh(this.sharedGeos.capsuleLimb, this.sharedMats.horseMount);
+    head.scale.set(1.38, 1.0, 1.38);
+    head.rotation.x = 1.15;
+    head.position.set(0, 0.42, -0.18);
+    const mane = new THREE.Mesh(this.sharedGeos.unitBox, this.sharedMats.maneDark);
+    mane.scale.set(0.11, 0.72, 0.24);
+    mane.rotation.x = -0.35;
+    mane.position.set(0, 0.14, 0.36);
+    for (const sx of [-0.16, 0.16]) {
+      const ear = new THREE.Mesh(this.sharedGeos.pineTier, this.sharedMats.horseMount);
+      ear.scale.set(0.08, 0.18, 0.08);
+      ear.position.set(sx, 0.68, 0.05);
+      ear.rotation.z = -sx * 0.9;
+      horseView.add(ear);
+    }
+    horseView.add(neck, head, mane);
+    horseView.visible = this.playerMount === "horse";
+    this.camera.add(horseView);
+    this._fpHorseView = horseView;
+
+    // 2. First-person Wooden Canoe Bow viewmodel (bottom-center of camera)
+    const boatView = new THREE.Group();
+    boatView.position.set(0, -1.16, -1.85);
+    const hull = new THREE.Mesh(this.sharedGeos.capsuleBody, this.sharedMats.boatWood);
+    hull.rotation.x = Math.PI / 2;
+    hull.scale.set(1.45, 1.65, 0.55);
+    hull.position.set(0, -0.08, 0.2);
+    const prow = new THREE.Mesh(this.sharedGeos.pineTier, this.sharedMats.boatTrim);
+    prow.rotation.x = -Math.PI / 2;
+    prow.scale.set(0.58, 0.95, 0.35);
+    prow.position.set(0, 0.02, -0.78);
+    for (const sx of [-0.52, 0.52]) {
+      const rail = new THREE.Mesh(this.sharedGeos.unitBox, this.sharedMats.boatTrim);
+      rail.scale.set(0.09, 0.10, 1.65);
+      rail.position.set(sx, 0.16, 0.18);
+      boatView.add(rail);
+    }
+    boatView.add(hull, prow);
+    boatView.visible = this.playerMount === "boat";
+    this.camera.add(boatView);
+    this._fpBoatView = boatView;
   }
 
   _initSkyAndWeather() {
@@ -3290,7 +3407,7 @@ export class World3DMode {
       }
     }
 
-    // Sync other 3D human visitors (multiplayer presence)
+    // Sync other 3D human visitors (multiplayer presence + cosmetics + proximity chat/emote)
     const seenVisitors = new Set();
     for (const vis of snapshot.visitors || []) {
       if (!vis?.id || vis.id === this.selfVisitorId) continue;
@@ -3308,39 +3425,311 @@ export class World3DMode {
       mesh.userData.targetX = vx2d * WORLD_TO_3D;
       mesh.userData.targetZ = vy2d * WORLD_TO_3D;
       mesh.userData.targetYaw = Number(vis.yaw ?? 0);
+      this._syncVisitorCosmeticAndBubble(mesh, vis);
     }
     for (const [id, mesh] of this.visitorMeshes.entries()) {
       if (!seenVisitors.has(id)) {
+        const spr = mesh.userData.bubbleSprite;
+        if (spr?.material?.map) spr.material.map.dispose();
+        spr?.material?.dispose?.();
         this.scene.remove(mesh);
         this.visitorMeshes.delete(id);
       }
     }
+
+    // Sync 3D Collectibles (zero shadow cost, shared geometries & materials)
+    const seenCollectibles = new Set();
+    for (const col of snapshot.collectibles || []) {
+      if (!col?.id) continue;
+      seenCollectibles.add(col.id);
+      let mesh = this.collectibleMeshes.get(col.id);
+      if (!mesh) {
+        mesh = this._createCollectibleMesh(col);
+        this.scene.add(mesh);
+        this.collectibleMeshes.set(col.id, mesh);
+      }
+      mesh.userData.collectible = col;
+    }
+    for (const [id, mesh] of this.collectibleMeshes.entries()) {
+      if (!seenCollectibles.has(id)) {
+        this.scene.remove(mesh);
+        this.collectibleMeshes.delete(id);
+      }
+    }
+
+    // Sync Visitor-Built 3D Structures (campfires, signs, cabins)
+    const seenStructs = new Set();
+    for (const st of snapshot.visitor_structures || []) {
+      if (!st?.id) continue;
+      seenStructs.add(st.id);
+      if (!this.visitorStructureMeshes.has(st.id)) {
+        const mesh = this._createVisitorStructureMesh(st);
+        this.scene.add(mesh);
+        this.visitorStructureMeshes.set(st.id, mesh);
+      }
+    }
+    for (const [id, mesh] of this.visitorStructureMeshes.entries()) {
+      if (!seenStructs.has(id)) {
+        const spr = mesh.userData.labelSprite;
+        if (spr?.material?.map) spr.material.map.dispose();
+        spr?.material?.dispose?.();
+        this.scene.remove(mesh);
+        this.visitorStructureMeshes.delete(id);
+      }
+    }
+  }
+
+  _createVisitorStructureMesh(s) {
+    const group = new THREE.Group();
+    const kind = s.kind || "campfire";
+    const sx2d = s.x ?? 600;
+    const sy2d = s.y ?? 400;
+    const baseY = this.getWalkableHeight(sx2d, sy2d);
+    group.position.set(sx2d * WORLD_TO_3D, baseY, sy2d * WORLD_TO_3D);
+    group.userData.kind = kind;
+    group.userData.phase = Math.random() * Math.PI * 2;
+
+    if (kind === "campfire") {
+      // Ring of 7 river stones + crossed charred logs + flickering flames + subtle glow ring
+      for (let i = 0; i < 7; i++) {
+        const a = (i / 7) * Math.PI * 2;
+        const st = new THREE.Mesh(this.sharedGeos.rock, this.sharedMats.stone);
+        st.scale.set(0.28, 0.18, 0.25);
+        st.position.set(Math.cos(a) * 0.82, 0.12, Math.sin(a) * 0.82);
+        st.rotation.y = a;
+        group.add(st);
+      }
+      for (let i = 0; i < 3; i++) {
+        const log = new THREE.Mesh(this.sharedGeos.unitCyl, this.sharedMats.woodDark);
+        log.scale.set(0.12, 1.35, 0.12);
+        log.rotation.z = Math.PI / 2;
+        log.rotation.y = (i / 3) * Math.PI;
+        log.position.y = 0.22;
+        group.add(log);
+      }
+      const outerFlame = new THREE.Mesh(this.sharedGeos.pineTier, this.sharedMats.flameOuter);
+      outerFlame.scale.set(0.46, 0.85, 0.46);
+      outerFlame.position.y = 0.72;
+      const innerFlame = new THREE.Mesh(this.sharedGeos.pineTier, this.sharedMats.flameInner);
+      innerFlame.scale.set(0.25, 0.56, 0.25);
+      innerFlame.position.y = 0.60;
+      const glowRing = new THREE.Mesh(this.sharedGeos.ringHalo, this.sharedMats.fireGlow);
+      glowRing.rotation.x = Math.PI / 2;
+      glowRing.scale.setScalar(1.35);
+      glowRing.position.y = 0.12;
+      group.add(outerFlame, innerFlame, glowRing);
+      group.userData.fireParts = { outerFlame, innerFlame, glowRing };
+    } else if (kind === "sign") {
+      // Wooden post + board + crisp readable label sprite
+      const post = new THREE.Mesh(this.sharedGeos.unitCyl, this.sharedMats.woodDark);
+      post.scale.set(0.14, 2.3, 0.14);
+      post.position.y = 1.15;
+      const board = new THREE.Mesh(this.sharedGeos.unitBox, this.sharedMats.woodDeck);
+      board.scale.set(2.3, 1.05, 0.16);
+      board.position.y = 2.05;
+      group.add(post, board);
+
+      const text = (s.text || s.owner_name || "Cartel").slice(0, 26);
+      const lbl = makeLabelSprite(`🪧 ${text}`, "rgba(69,26,3,0.92)", "#fef3c7");
+      lbl.position.y = 3.25;
+      lbl.scale.set(6.2, 1.5, 1);
+      group.add(lbl);
+      group.userData.labelSprite = lbl;
+    } else {
+      // Cozy traveler cabin with pitched roof, glowing window & owner label
+      const plinth = new THREE.Mesh(this.sharedGeos.unitBox, this.sharedMats.stone);
+      plinth.scale.set(5.2, 1.0, 4.6);
+      plinth.position.y = -0.15;
+      const body = new THREE.Mesh(this.sharedGeos.unitBox, this.sharedMats.woodDeck);
+      body.scale.set(4.8, 3.1, 4.2);
+      body.position.y = 1.85;
+      const roof = new THREE.Mesh(this.sharedGeos.pineTier, this.sharedMats.cabinRoof);
+      roof.rotation.y = Math.PI / 4;
+      roof.scale.set(3.85, 1.55, 3.85);
+      roof.position.y = 4.45;
+      const door = new THREE.Mesh(this.sharedGeos.unitBox, this.sharedMats.woodDark);
+      door.scale.set(1.05, 1.95, 0.16);
+      door.position.set(0, 1.32, 2.12);
+      const winL = new THREE.Mesh(this.sharedGeos.unitBox, this.sharedMats.cabinWin);
+      winL.scale.set(0.85, 0.85, 0.14);
+      winL.position.set(-1.35, 2.15, 2.12);
+      const winR = winL.clone();
+      winR.position.x = 1.35;
+      group.add(plinth, body, roof, door, winL, winR);
+
+      const lbl = makeLabelSprite(`🏠 ${s.owner_name || "Viajero"}`, "rgba(30,41,59,0.88)", "#fde68a");
+      lbl.position.y = 6.35;
+      lbl.scale.set(6.0, 1.45, 1);
+      group.add(lbl);
+      group.userData.labelSprite = lbl;
+    }
+
+    return group;
+  }
+
+  _createCollectibleMesh(c) {
+    const group = new THREE.Group();
+    const kind = c.kind || "herbs";
+    const cx2d = c.x ?? 600;
+    const cy2d = c.y ?? 400;
+    const baseY = kind === "fish"
+      ? Math.max(WATER_Y + 0.08, this.getTerrainHeight(cx2d, cy2d))
+      : this.getWalkableHeight(cx2d, cy2d);
+
+    group.position.set(cx2d * WORLD_TO_3D, baseY, cy2d * WORLD_TO_3D);
+
+    const spinNode = new THREE.Group();
+    group.add(spinNode);
+
+    if (kind === "herbs") {
+      // Glowing emerald herb cluster + soft sparkle ring
+      const positions = [[0, 0.72, 0, 0.44], [-0.34, 0.56, 0.22, 0.32], [0.34, 0.58, -0.20, 0.30]];
+      for (const [ox, oy, oz, r] of positions) {
+        const leaf = new THREE.Mesh(this.sharedGeos.foliageLobe, this.sharedMats.herbGlow);
+        leaf.scale.set(r, r * 1.15, r);
+        leaf.position.set(ox, oy, oz);
+        spinNode.add(leaf);
+      }
+      const ring = new THREE.Mesh(this.sharedGeos.ringHalo, this.sharedMats.herbRing);
+      ring.rotation.x = Math.PI / 2;
+      ring.scale.setScalar(0.85);
+      ring.position.y = 0.28;
+      group.add(ring);
+      group.userData.ringNode = ring;
+    } else if (kind === "fish") {
+      // Shimmering cyan water ring + leaping golden fish
+      const ring = new THREE.Mesh(this.sharedGeos.ringHalo, this.sharedMats.waterRing);
+      ring.rotation.x = Math.PI / 2;
+      ring.scale.setScalar(1.05);
+      ring.position.y = 0.08;
+      group.add(ring);
+      group.userData.ringNode = ring;
+
+      const fishBody = new THREE.Mesh(this.sharedGeos.lowSphere, this.sharedMats.fishGold);
+      fishBody.scale.set(0.24, 0.34, 0.75);
+      fishBody.position.set(0, 0.85, 0);
+      const tail = new THREE.Mesh(this.sharedGeos.pineTier, this.sharedMats.fishGold);
+      tail.scale.set(0.18, 0.26, 0.34);
+      tail.rotation.x = -Math.PI / 2;
+      tail.position.set(0, 0.85, -0.68);
+      spinNode.add(fishBody, tail);
+    } else if (kind === "treasure") {
+      // Ornate wood & gold treasure chest + golden glow halo
+      const chestBase = new THREE.Mesh(this.sharedGeos.unitBox, this.sharedMats.chestWood);
+      chestBase.scale.set(1.25, 0.68, 0.86);
+      chestBase.position.y = 0.55;
+      const lid = new THREE.Mesh(this.sharedGeos.unitCyl, this.sharedMats.chestWood);
+      lid.rotation.z = Math.PI / 2;
+      lid.scale.set(0.42, 1.25, 0.42);
+      lid.position.y = 0.92;
+      const trim = new THREE.Mesh(this.sharedGeos.unitBox, this.sharedMats.goldGlow);
+      trim.scale.set(1.30, 0.14, 0.90);
+      trim.position.y = 0.88;
+      const clasp = new THREE.Mesh(this.sharedGeos.unitBox, this.sharedMats.goldGlow);
+      clasp.scale.set(0.22, 0.26, 0.16);
+      clasp.position.set(0, 0.82, 0.44);
+      spinNode.add(chestBase, lid, trim, clasp);
+
+      const halo = new THREE.Mesh(this.sharedGeos.ringHalo, this.sharedMats.auraRing);
+      halo.rotation.x = Math.PI / 2;
+      halo.scale.setScalar(1.05);
+      halo.position.y = 0.22;
+      group.add(halo);
+      group.userData.ringNode = halo;
+    } else {
+      // wood: tied bundle of timber logs
+      const logOffsets = [[-0.24, 0.48], [0.24, 0.48], [0, 0.82]];
+      for (const [ox, oy] of logOffsets) {
+        const log = new THREE.Mesh(this.sharedGeos.unitCyl, this.sharedMats.woodDeck);
+        log.rotation.x = Math.PI / 2;
+        log.scale.set(0.22, 1.45, 0.22);
+        log.position.set(ox, oy, 0);
+        spinNode.add(log);
+      }
+      const rope = new THREE.Mesh(this.sharedGeos.ringHalo, this.sharedMats.goldGlow);
+      rope.scale.set(0.48, 0.48, 0.7);
+      rope.position.set(0, 0.60, 0);
+      spinNode.add(rope);
+    }
+
+    group.userData.collectible = c;
+    group.userData.kind = kind;
+    group.userData.baseY = baseY;
+    group.userData.spinNode = spinNode;
+    group.userData.phase = Math.random() * Math.PI * 2;
+    return group;
   }
 
   _createVisitorAvatarMesh(vis) {
     const group = new THREE.Group();
     const cloakColor = vis.is_admin ? "#f59e0b" : vis.color || "#38bdf8";
-    const cloakMat = new THREE.MeshStandardMaterial({ color: cloakColor, roughness: 0.55, metalness: vis.is_admin ? 0.3 : 0.05 });
-    const skinMat = new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.65 });
+    const cloakMat = this._getColorMat("visitor", cloakColor, { roughness: 0.55, metalness: vis.is_admin ? 0.3 : 0.05 });
 
-    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.62, 1.35, 6, 12), cloakMat);
+    const avatarBody = new THREE.Group();
+    group.add(avatarBody);
+
+    const body = new THREE.Mesh(this.sharedGeos.visitorBody, cloakMat);
     body.position.y = 1.45;
     body.castShadow = true;
-    group.add(body);
+    avatarBody.add(body);
 
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.55, 14, 12), skinMat);
+    const head = new THREE.Mesh(this.sharedGeos.visitorHead, this.sharedMats.skin);
     head.position.y = 2.85;
     head.castShadow = true;
-    group.add(head);
+    avatarBody.add(head);
 
     if (vis.is_admin) {
-      const crown = new THREE.Mesh(
-        new THREE.ConeGeometry(0.45, 0.55, 6),
-        new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xca8a04, emissiveIntensity: 0.45, metalness: 0.6, roughness: 0.25 })
-      );
+      const crown = new THREE.Mesh(this.sharedGeos.adminCrown, this.sharedMats.adminCrownMat);
       crown.position.y = 3.55;
-      group.add(crown);
+      avatarBody.add(crown);
     }
+
+    // Cosmetic 1: Wide-brimmed Adventurer Hat
+    const hatGroup = new THREE.Group();
+    hatGroup.position.y = 3.26;
+    const brim = new THREE.Mesh(this.sharedGeos.hatBrim, this.sharedMats.hatMat);
+    const hatTop = new THREE.Mesh(this.sharedGeos.hatCrown, this.sharedMats.hatMat);
+    hatTop.position.y = 0.32;
+    const hatBand = new THREE.Mesh(this.sharedGeos.unitCyl, this.sharedMats.hatBand);
+    hatBand.scale.set(0.55, 0.10, 0.55);
+    hatBand.position.y = 0.08;
+    hatGroup.add(brim, hatTop, hatBand);
+    hatGroup.visible = false;
+    avatarBody.add(hatGroup);
+
+    // Cosmetic 2: Flowing Colored Cape behind torso
+    const capeMesh = new THREE.Mesh(this.sharedGeos.capePlane, this.sharedMats.capeMat);
+    capeMesh.position.set(0, 1.48, -0.68);
+    capeMesh.rotation.x = 0.16;
+    capeMesh.visible = false;
+    avatarBody.add(capeMesh);
+
+    // Cosmetic 3: Glowing Golden Aura Ring around base
+    const auraRing = new THREE.Mesh(this.sharedGeos.ringHalo, this.sharedMats.auraRing);
+    auraRing.rotation.x = Math.PI / 2;
+    auraRing.scale.setScalar(1.25);
+    auraRing.position.y = 0.28;
+    auraRing.visible = false;
+    group.add(auraRing);
+
+    // Visitor 3D Mounts (horse & wooden boat, shared geometries/materials, toggled via .visible)
+    const horseMount = this._buildHorseModel(this.sharedMats.horseMount, 0.98);
+    horseMount.visible = false;
+    group.add(horseMount);
+
+    const boatMount = new THREE.Group();
+    const bHull = new THREE.Mesh(this.sharedGeos.capsuleBody, this.sharedMats.boatWood);
+    bHull.rotation.x = Math.PI / 2;
+    bHull.scale.set(1.55, 1.85, 0.60);
+    bHull.position.y = 0.35;
+    const bTrimL = new THREE.Mesh(this.sharedGeos.unitBox, this.sharedMats.boatTrim);
+    bTrimL.scale.set(0.10, 0.14, 2.5);
+    bTrimL.position.set(-0.62, 0.58, 0);
+    const bTrimR = bTrimL.clone();
+    bTrimR.position.x = 0.62;
+    boatMount.add(bHull, bTrimL, bTrimR);
+    boatMount.visible = false;
+    group.add(boatMount);
 
     const lbl = makeLabelSprite(
       vis.is_admin ? `👑 ${vis.name || "Admin"}` : `🕶️ ${vis.name || "Viajero"}`,
@@ -3348,8 +3737,57 @@ export class World3DMode {
       "#f8fafc"
     );
     lbl.position.y = 4.55;
-    group.add(lbl);
+    avatarBody.add(lbl);
+
+    group.userData.avatarBody = avatarBody;
+    group.userData.mounts = { horseMount, boatMount };
+    group.userData.cosmetics = { hatGroup, capeMesh, auraRing };
+    group.userData.bubbleSprite = null;
+    group.userData.lastBubbleText = "";
+    this._syncVisitorCosmeticAndBubble(group, vis);
     return group;
+  }
+
+  _syncVisitorCosmeticAndBubble(mesh, vis) {
+    const cos = mesh.userData.cosmetics;
+    if (cos) {
+      const activeCos = vis.cosmetic || "none";
+      cos.hatGroup.visible = activeCos === "hat";
+      cos.capeMesh.visible = activeCos === "cape";
+      cos.auraRing.visible = activeCos === "aura";
+    }
+
+    const mounts = mesh.userData.mounts;
+    const avatarBody = mesh.userData.avatarBody;
+    if (mounts && avatarBody) {
+      const m = vis.mount || "none";
+      mounts.horseMount.visible = m === "horse";
+      mounts.boatMount.visible = m === "boat";
+      avatarBody.position.y = m === "horse" ? 1.15 : m === "boat" ? 0.28 : 0;
+    }
+
+    const parts = [];
+    if (vis.emote) parts.push(String(vis.emote).trim());
+    if (vis.chat_text) parts.push(String(vis.chat_text).trim());
+    const nextText = parts.join(" ").trim();
+
+    if (nextText === (mesh.userData.lastBubbleText || "")) return;
+    mesh.userData.lastBubbleText = nextText;
+
+    const existing = mesh.userData.bubbleSprite;
+    if (existing) {
+      (avatarBody || mesh).remove(existing);
+      if (existing.material?.map) existing.material.map.dispose();
+      existing.material?.dispose?.();
+      mesh.userData.bubbleSprite = null;
+    }
+
+    if (!nextText) return;
+    const bubble = makeLabelSprite(nextText.slice(0, 26), "rgba(255,255,255,0.92)", "#0f172a");
+    bubble.position.y = 5.75;
+    bubble.scale.set(nextText.length <= 3 ? 2.4 : 6.0, 1.4, 1);
+    (avatarBody || mesh).add(bubble);
+    mesh.userData.bubbleSprite = bubble;
   }
 
   // ---------- Per-Frame Environment & Main Loop ----------
@@ -3469,7 +3907,8 @@ export class World3DMode {
 
       if (forward !== 0 || strafe !== 0) {
         sprint = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") ? 1.8 : 1.0;
-        const speed2d = 128 * sprint;
+        const mountMult = this.playerMount === "horse" ? 1.9 : this.playerMount === "boat" ? 1.75 : 1.0;
+        const speed2d = 128 * sprint * mountMult;
         const len = Math.hypot(forward, strafe);
         const nf = forward / len;
         const ns = strafe / len;
@@ -3489,14 +3928,25 @@ export class World3DMode {
       this.py = clamp(this.py + this.velY * dt, 30, maxH - 30);
     }
 
-    // Subtle Head-Bob
+    // Subtle Head-Bob / Horse Gallop Bob / Boat Water Bob
     if (moving) {
-      this.walkPhase += dt * (sprint > 1.2 ? 11.5 : 8.2);
+      this.walkPhase += dt * (this.playerMount === "horse" ? 10.5 : sprint > 1.2 ? 11.5 : 8.2);
       this.bobAmount = lerp(this.bobAmount, 1.0, Math.min(1, dt * 10));
     } else {
       this.bobAmount = lerp(this.bobAmount, 0.0, Math.min(1, dt * 8));
     }
-    const headBobOffset = Math.sin(this.walkPhase) * 0.11 * this.bobAmount;
+    let headBobOffset = Math.sin(this.walkPhase) * 0.11 * this.bobAmount;
+    if (this.playerMount === "horse") {
+      headBobOffset = Math.abs(Math.sin(this.walkPhase * 1.15)) * 0.16 * this.bobAmount;
+      if (this._fpHorseView) {
+        this._fpHorseView.position.y = -1.06 + Math.sin(this.walkPhase * 1.15) * 0.055 * this.bobAmount;
+      }
+    } else if (this.playerMount === "boat") {
+      headBobOffset = Math.sin(this.elapsed * 2.6) * 0.05;
+      if (this._fpBoatView) {
+        this._fpBoatView.position.y = -1.16 + Math.sin(this.elapsed * 2.6) * 0.035;
+      }
+    }
 
     // 2. Smoothly interpolate & animate articulated beings on sculpted terrain
     const beingLerp = Math.min(1, dt * 8);
@@ -3613,7 +4063,15 @@ export class World3DMode {
     // Keep shadow frustum & sky dome smoothly following player
     const player3X = this.px * WORLD_TO_3D;
     const player3Z = this.py * WORLD_TO_3D;
-    const targetEyeY = this.getWalkableHeight(this.px, this.py) + EYE_HEIGHT;
+    let basePlayerY = this.getWalkableHeight(this.px, this.py);
+    let extraEye = 0;
+    if (this.playerMount === "horse") {
+      extraEye = 0.85;
+    } else if (this.playerMount === "boat") {
+      const th = this.getTerrainHeight(this.px, this.py);
+      if (th < WATER_Y + 0.25) basePlayerY = WATER_Y + 0.35;
+    }
+    const targetEyeY = basePlayerY + EYE_HEIGHT + extraEye;
     this._smoothEyeY += (targetEyeY - this._smoothEyeY) * Math.min(1, dt * 12);
 
     if (this.sunLight && this.snapshot) {
@@ -3657,7 +4115,7 @@ export class World3DMode {
       this.callbacks.onNearestChange?.(best);
     }
 
-    // Smoothly interpolate other 3D visitors
+    // Smoothly interpolate other 3D visitors & animate aura
     for (const mesh of this.visitorMeshes.values()) {
       const tx = mesh.userData.targetX ?? mesh.position.x;
       const tz = mesh.userData.targetZ ?? mesh.position.z;
@@ -3666,6 +4124,54 @@ export class World3DMode {
       mesh.position.y = this.getWalkableHeight(mesh.position.x / WORLD_TO_3D, mesh.position.z / WORLD_TO_3D);
       const tyaw = mesh.userData.targetYaw ?? mesh.rotation.y;
       mesh.rotation.y = tyaw;
+      const aura = mesh.userData.cosmetics?.auraRing;
+      if (aura && aura.visible) {
+        aura.rotation.z = this.elapsed * 1.4;
+        aura.position.y = 0.28 + Math.sin(this.elapsed * 2.8) * 0.10;
+      }
+    }
+
+    // 6b. Gently bob/rotate 3D collectibles & find nearest within 105 world units
+    let bestCol = null;
+    let bestColDist = 105;
+    for (const mesh of this.collectibleMeshes.values()) {
+      const c = mesh.userData.collectible;
+      if (!c) continue;
+      const ph = this.elapsed * 2.2 + (mesh.userData.phase || 0);
+      const spin = mesh.userData.spinNode;
+      if (spin) {
+        spin.rotation.y = this.elapsed * 1.15 + (mesh.userData.phase || 0);
+        if (mesh.userData.kind === "fish") {
+          spin.position.y = Math.abs(Math.sin(ph * 1.1)) * 0.65;
+        } else {
+          spin.position.y = Math.sin(ph) * 0.18;
+        }
+      }
+      if (mesh.userData.ringNode) {
+        const sc = (mesh.userData.kind === "herbs" ? 0.85 : 1.05) + Math.sin(ph * 1.3) * 0.08;
+        mesh.userData.ringNode.scale.setScalar(sc);
+      }
+      const d = Math.hypot((c.x ?? 0) - this.px, (c.y ?? 0) - this.py);
+      if (d < bestColDist) {
+        bestColDist = d;
+        bestCol = c;
+      }
+    }
+    if ((bestCol?.id || null) !== (this.nearestCollectible?.id || null)) {
+      this.nearestCollectible = bestCol;
+      this.callbacks.onNearestCollectibleChange?.(bestCol);
+    }
+
+    // 6c. Animate Visitor Campfires (flickering flame cones, zero allocations)
+    for (const mesh of this.visitorStructureMeshes.values()) {
+      const fp = mesh.userData.fireParts;
+      if (!fp) continue;
+      const ph = this.elapsed * 9.5 + (mesh.userData.phase || 0);
+      const flick = 0.88 + Math.sin(ph) * 0.14 + Math.cos(ph * 1.7) * 0.08;
+      fp.outerFlame.scale.set(0.46 * (0.94 + Math.sin(ph * 0.7) * 0.08), 0.85 * flick, 0.46);
+      fp.outerFlame.rotation.y = this.elapsed * 1.2;
+      fp.innerFlame.scale.set(0.25, 0.56 * (0.9 + Math.cos(ph * 1.4) * 0.16), 0.25);
+      fp.glowRing.scale.setScalar(1.32 + Math.sin(ph * 0.8) * 0.10);
     }
 
     // 7. Sync visitor coordinates + yaw to backend every 450ms
@@ -3692,6 +4198,14 @@ export class World3DMode {
         this.callbacks.onInteract?.("gift", this.nearestBeing);
       } else if (e.code === "KeyF" && this.nearestBeing) {
         this.callbacks.onInteract?.("harm", this.nearestBeing);
+      } else if (e.code === "KeyC" && this.nearestCollectible) {
+        this.callbacks.onCollect?.(this.nearestCollectible);
+      } else if (e.code === "KeyT") {
+        e.preventDefault();
+        if (document.pointerLockElement) document.exitPointerLock?.();
+        this.callbacks.onOpenVisitorChat?.();
+      } else if (e.code === "KeyR") {
+        this.callbacks.onToggleMount?.();
       }
     };
     this._onKeyUp = (e) => this.keys.delete(e.code);

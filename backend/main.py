@@ -39,7 +39,13 @@ from .models import (
     SimControlRequest,
     TalkRequest,
     TogglePluginRequest,
+    VisitorBuildRequest,
+    VisitorCollectRequest,
+    VisitorCosmeticRequest,
+    VisitorDonateRequest,
+    VisitorEmoteRequest,
     VisitorInteractRequest,
+    VisitorMountRequest,
     VisitorMoveRequest,
     VisitorPresenceRequest,
     VoteRequest,
@@ -469,6 +475,51 @@ async def update_visitor_presence(req: VisitorPresenceRequest, request: Request)
         is_admin=is_admin,
     )
     return {"ok": True, "count": len(visitors)}
+
+
+@app.get("/api/visitor/board")
+async def get_visitor_board() -> Dict[str, Any]:
+    return {
+        "missions": [m.model_dump() for m in simulation.missions],
+        "collectibles": [c.model_dump() for c in simulation.collectibles.values()],
+        "leaderboard": [e.model_dump() for e in simulation.get_leaderboard()],
+    }
+
+
+@app.post("/api/visitor/collect")
+async def collect_world_item(req: VisitorCollectRequest) -> Dict[str, Any]:
+    return simulation.visitor_collect(req.visitor_id, req.collectible_id)
+
+
+@app.post("/api/visitor/donate")
+async def donate_visitor_item(req: VisitorDonateRequest) -> Dict[str, Any]:
+    return simulation.visitor_donate(req.visitor_id, req.item)
+
+
+@app.post("/api/visitor/emote")
+async def send_visitor_emote(req: VisitorEmoteRequest) -> Dict[str, Any]:
+    return simulation.visitor_emote_or_chat(req.visitor_id, req.emote, req.chat)
+
+
+@app.post("/api/visitor/cosmetic")
+async def equip_visitor_cosmetic(req: VisitorCosmeticRequest) -> Dict[str, Any]:
+    return simulation.visitor_set_cosmetic(req.visitor_id, req.cosmetic)
+
+
+@app.post("/api/visitor/mount")
+async def set_visitor_mount(req: VisitorMountRequest) -> Dict[str, Any]:
+    return simulation.visitor_set_mount(req.visitor_id, req.mount)
+
+
+@app.post("/api/visitor/build")
+async def build_visitor_structure(req: VisitorBuildRequest) -> Dict[str, Any]:
+    return simulation.visitor_place_structure(
+        visitor_id=req.visitor_id,
+        kind=req.kind,
+        text=req.text or "",
+        x=req.x,
+        y=req.y,
+    )
 
 
 @app.post("/api/visitor/state", dependencies=[Depends(require_admin)])

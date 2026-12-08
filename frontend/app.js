@@ -406,6 +406,19 @@ function applySnapshot(snap) {
     if (Array.isArray(snap.visitors)) {
       cur.visitors = snap.visitors;
     }
+    if (Array.isArray(snap.collectibles)) {
+      cur.collectibles = snap.collectibles;
+    }
+    if (Array.isArray(snap.missions)) {
+      cur.missions = snap.missions;
+    }
+    if (Array.isArray(snap.leaderboard)) {
+      cur.leaderboard = snap.leaderboard;
+    }
+    if (Array.isArray(snap.visitor_structures)) {
+      cur.visitor_structures = snap.visitor_structures;
+    }
+    update3DGameplayHud(cur);
     renderer.setSnapshot(cur);
     world3dInstance?.updateSnapshot(cur);
     els.worldDay.textContent = `Día ${cur.day ?? 1}`;
@@ -417,6 +430,7 @@ function applySnapshot(snap) {
   state.snapshot = snap;
   renderer.setSnapshot(snap);
   if (snap.visitor) update3DHudFromVisitor(snap.visitor);
+  update3DGameplayHud(snap);
   world3dInstance?.updateSnapshot(snap);
 
   // Top bar status
@@ -2747,6 +2761,144 @@ async function handle3DInteract(action, being) {
   }
 }
 
+function getSelfVisitor(snap = state.snapshot) {
+  const list = snap?.visitors || [];
+  return list.find((v) => v?.id === myVisitorId) || snap?.visitor || null;
+}
+
+function update3DGameplayHud(snap = state.snapshot, selfOverride = null) {
+  const me = selfOverride || getSelfVisitor(snap);
+  if (me) {
+    const rankEl = $("fp-rank");
+    const ptsEl = $("fp-points");
+    const bpEl = $("fp-backpack");
+    if (rankEl) rankEl.textContent = me.rank || "Viajero";
+    if (ptsEl) ptsEl.textContent = String(Number(me.points || 0));
+    if (bpEl) {
+      const inv = me.inventory || {};
+      bpEl.textContent = `🐟 ${inv.fish || 0} · 🌿 ${inv.herbs || 0} · 🪵 ${inv.wood || 0} · 💎 ${inv.treasures || 0}`;
+    }
+    const activeCos = me.cosmetic || "none";
+    document.querySelectorAll(".fp-cosmetic-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.cosmetic === activeCos);
+    });
+    if (me.mount) {
+      syncMountUiState(me.mount);
+    }
+  }
+
+  const drawer = $("fp-missions-drawer");
+  if (!drawer || drawer.classList.contains("hidden")) return;
+
+  const mList = $("fp-missions-list");
+  if (mList) {
+    const missions = snap?.missions || [];
+    if (!missions.length) {
+      mList.innerHTML = `<div class="fp-empty">No hay misiones activas</div>`;
+    } else {
+      mList.innerHTML = missions
+        .map(
+          (m) =>
+            `<div class="fp-mission-item"><span>${escapeHtml(m.title || m.kind)}</span><span class="fp-mission-reward">+${Number(m.reward_points || 0)} pts</span></div>`
+        )
+        .join("");
+    }
+  }
+
+  const lbList = $("fp-leaderboard-list");
+  if (lbList) {
+    const lb = snap?.leaderboard || [];
+    if (!lb.length) {
+      lbList.innerHTML = `<div class="fp-empty">Sin viajeros en el ranking aún</div>`;
+    } else {
+      lbList.innerHTML = lb
+        .slice(0, 6)
+        .map(
+          (row, idx) =>
+            `<div class="fp-leader-item"><span>#${idx + 1} ${escapeHtml(row.name || "Viajero")} <small style="opacity:.7">(${escapeHtml(row.rank || "")})</small></span><span class="fp-mission-reward">${Number(row.points || 0)} pts</span></div>`
+        )
+        .join("");
+    }
+  }
+}
+
+async function collectItem3D(col) {
+  if (!col?.id) return;
+  try {
+    const res = await apiJson("/api/visitor/collect", {
+      method: "POST",
+      body: JSON.stringify({ visitor_id: myVisitorId, collectible_id: col.id }),
+    });
+    if (res?.visitor) update3DGameplayHud(state.snapshot, res.visitor);
+    showToast(res?.message || `✨ Recolectaste ${col.label || "un recurso"}`, "success");
+    if (res?.mission_completed) {
+      showToast(`🏆 ¡Misión completada! ${res.mission_completed}`, "success");
+    }
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+let activeMount3D = "none";
+
+function syncMountUiState(mount) {
+  activeMount3D = mount === "horse" || mount === "boat" ? mount : "none";
+  $("fp-btn-mount-horse")?.classList.toggle("active", activeMount3D === "horse");
+  $("fp-btn-mount-boat")?.classList.toggle("active", activeMount3D === "boat");
+  world3dInstance?.setPlayerMount?.(activeMount3D);
+}
+
+async function toggleMount3D(targetMount) {
+  const nextMount = targetMount === activeMount3D ? "none" : targetMount;
+  try {
+    const res = await apiJson("/api/visitor/mount", {
+      method: "POST",
+      body: JSON.stringify({ visitor_id: myVisitorId, mount: nextMount }),
+    });
+    const finalMount = res?.mount ?? nextMount;
+    syncMountUiState(finalMount);
+    if (res?.visitor) update3DGameplayHud(state.snapshot, res.visitor);
+    const msg =
+      finalMount === "horse"
+        ? "🐎 Montaste a caballo (1.9x velocidad)"
+        : finalMount === "boat"
+          ? "⛵ Subiste al bote (navegá por ríos y la Gran Laguna)"
+          : "🚶 Bajaste a pie";
+    showToast(msg, "info");
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+async function buildStructure3D(kind, text = "") {
+  if (!world3dInstance) return;
+  const pos = world3dInstance.getPlayerPos?.() || { x: 600, y: 445 };
+  try {
+    const res = await apiJson("/api/visitor/build", {
+      method: "POST",
+      body: JSON.stringify({
+        visitor_id: myVisitorId,
+        kind,
+        text: text || undefined,
+        x: Math.round(pos.x),
+        y: Math.round(pos.y),
+      }),
+    });
+    if (res?.visitor) update3DGameplayHud(state.snapshot, res.visitor);
+    $("fp-build-popover")?.classList.add("hidden");
+    showToast(res?.message || "🏕️ ¡Estructura construida!", "success");
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+function openVisitorChat3D() {
+  const box = $("fp-visitor-chat-box");
+  if (!box) return;
+  box.classList.remove("hidden");
+  setTimeout(() => $("fp-visitor-chat-input")?.focus(), 40);
+}
+
 $("btn-enter-3d")?.addEventListener("click", async () => {
   const overlay = $("world-3d-overlay");
   const host = $("world-3d-canvas-host");
@@ -2772,10 +2924,28 @@ $("btn-enter-3d")?.addEventListener("click", async () => {
           bar.classList.add("hidden");
         }
       },
+      onNearestCollectibleChange: (col) => {
+        const bar = $("fp-collect-bar");
+        if (!bar) return;
+        if (col) {
+          const lbl = $("fp-collect-label");
+          if (lbl) lbl.textContent = col.label || col.kind || "Recurso";
+          bar.classList.remove("hidden");
+        } else {
+          bar.classList.add("hidden");
+        }
+      },
+      onCollect: (col) => collectItem3D(col),
+      onOpenVisitorChat: () => openVisitorChat3D(),
+      onToggleMount: () => {
+        const next = activeMount3D === "none" ? "horse" : activeMount3D === "horse" ? "boat" : "none";
+        toggleMount3D(next);
+      },
       onInteract: (action, being) => handle3DInteract(action, being),
     });
     await world3dInstance.start(state.snapshot);
     if (state.snapshot?.visitor) update3DHudFromVisitor(state.snapshot.visitor);
+    update3DGameplayHud(state.snapshot);
     showToast("🕶️ Entraste al mundo en 3D (WASD para caminar, clic para girar cámara).", "success");
   } catch (err) {
     overlay.classList.add("hidden");
@@ -2787,10 +2957,137 @@ $("btn-exit-3d")?.addEventListener("click", async () => {
   $("world-3d-overlay")?.classList.add("hidden");
   $("fp-chat-box")?.classList.add("hidden");
   $("fp-interact-bar")?.classList.add("hidden");
+  $("fp-collect-bar")?.classList.add("hidden");
+  $("fp-missions-drawer")?.classList.add("hidden");
+  $("fp-visitor-chat-box")?.classList.add("hidden");
+  $("fp-build-popover")?.classList.add("hidden");
+  syncMountUiState("none");
   world3dInstance?.stop();
   world3dInstance = null;
   fpChatTarget = null;
   sendVisitorPresence(false);
+});
+
+$("fp-btn-collect")?.addEventListener("click", () => collectItem3D(world3dInstance?.nearestCollectible));
+
+$("fp-btn-missions")?.addEventListener("click", () => {
+  const drawer = $("fp-missions-drawer");
+  if (!drawer) return;
+  const opening = drawer.classList.contains("hidden");
+  drawer.classList.toggle("hidden");
+  if (opening) {
+    if (document.pointerLockElement) document.exitPointerLock?.();
+    update3DGameplayHud(state.snapshot);
+  }
+});
+
+$("fp-missions-close")?.addEventListener("click", () => {
+  $("fp-missions-drawer")?.classList.add("hidden");
+});
+
+$("fp-btn-donate")?.addEventListener("click", async () => {
+  const me = getSelfVisitor(state.snapshot);
+  const inv = me?.inventory || {};
+  const item = ["fish", "herbs", "wood", "treasures"].find((k) => Number(inv[k] || 0) > 0);
+  if (!item) {
+    showToast("🎒 Tu mochila está vacía. ¡Recolectá recursos en el mundo 3D primero!", "info");
+    return;
+  }
+  try {
+    const res = await apiJson("/api/visitor/donate", {
+      method: "POST",
+      body: JSON.stringify({ visitor_id: myVisitorId, item }),
+    });
+    if (res?.visitor) update3DGameplayHud(state.snapshot, res.visitor);
+    showToast(res?.message || "💝 ¡Gracias por donar a la aldea!", "success");
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+});
+
+document.querySelectorAll(".fp-cosmetic-btn").forEach((btn) => {
+  btn.addEventListener("click", async () => {
+    const cosmetic = btn.dataset.cosmetic || "none";
+    try {
+      const res = await apiJson("/api/visitor/cosmetic", {
+        method: "POST",
+        body: JSON.stringify({ visitor_id: myVisitorId, cosmetic }),
+      });
+      if (res?.visitor) update3DGameplayHud(state.snapshot, res.visitor);
+      showToast(res?.message || "✨ Cosmético actualizado", "success");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+});
+
+document.querySelectorAll(".fp-emote-btn").forEach((btn) => {
+  btn.addEventListener("click", async () => {
+    const emote = btn.dataset.emote || "👋";
+    try {
+      await apiJson("/api/visitor/emote", {
+        method: "POST",
+        body: JSON.stringify({ visitor_id: myVisitorId, emote }),
+      });
+      showToast(`${emote} Emote enviado`, "info");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+});
+
+$("fp-btn-visitor-chat")?.addEventListener("click", () => {
+  if (document.pointerLockElement) document.exitPointerLock?.();
+  $("fp-build-popover")?.classList.add("hidden");
+  openVisitorChat3D();
+});
+
+$("fp-btn-mount-horse")?.addEventListener("click", () => toggleMount3D("horse"));
+$("fp-btn-mount-boat")?.addEventListener("click", () => toggleMount3D("boat"));
+
+$("fp-btn-build")?.addEventListener("click", () => {
+  const pop = $("fp-build-popover");
+  if (!pop) return;
+  const opening = pop.classList.contains("hidden");
+  pop.classList.toggle("hidden");
+  if (opening) {
+    $("fp-visitor-chat-box")?.classList.add("hidden");
+    if (document.pointerLockElement) document.exitPointerLock?.();
+  }
+});
+$("fp-build-close")?.addEventListener("click", () => {
+  $("fp-build-popover")?.classList.add("hidden");
+});
+$("fp-build-campfire")?.addEventListener("click", () => buildStructure3D("campfire"));
+$("fp-build-cabin")?.addEventListener("click", () => buildStructure3D("cabin"));
+$("fp-build-sign-form")?.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const inp = $("fp-sign-text");
+  const text = inp?.value.trim() || "";
+  if (inp) inp.value = "";
+  buildStructure3D("sign", text);
+});
+
+$("fp-visitor-chat-close")?.addEventListener("click", () => {
+  $("fp-visitor-chat-box")?.classList.add("hidden");
+});
+
+$("fp-visitor-chat-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const inp = $("fp-visitor-chat-input");
+  const text = inp?.value.trim();
+  if (!text) return;
+  inp.value = "";
+  try {
+    await apiJson("/api/visitor/emote", {
+      method: "POST",
+      body: JSON.stringify({ visitor_id: myVisitorId, chat: text }),
+    });
+    $("fp-visitor-chat-box")?.classList.add("hidden");
+    showToast(`💬 "${text}"`, "info");
+  } catch (err) {
+    showToast(err.message, "error");
+  }
 });
 
 $("fp-btn-talk")?.addEventListener("click", () => handle3DInteract("talk", world3dInstance?.nearestBeing));

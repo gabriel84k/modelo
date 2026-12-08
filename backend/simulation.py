@@ -35,6 +35,7 @@ from .models import (
     FeedItem,
     HAIR_COLORS,
     Invention,
+    LeaderboardEntry,
     MAX_LIVING_BEINGS,
     MemoryItem,
     NAME_POOL,
@@ -43,12 +44,15 @@ from .models import (
     Relationship,
     SEASONS,
     STARTER_PROFILES,
+    VisitorMission,
     VisitorPresence,
     VisitorState,
+    VisitorStructure,
     VoteRecord,
     WORLD_HEIGHT,
     WORLD_WIDTH,
     WildlifeEntity,
+    WorldCollectible,
     WorldPluginInfo,
     WorldRules,
     WorldSnapshot,
@@ -136,6 +140,11 @@ class WorldSimulation:
         self.visitors: Dict[str, VisitorPresence] = {}
         self._visitor_last_seen: Dict[str, float] = {}
         self._visitor_seq: int = 0
+        self.collectibles: Dict[str, WorldCollectible] = {}
+        self.missions: List[VisitorMission] = []
+        self._visitor_profiles: Dict[str, Dict[str, Any]] = {}
+        self.visitor_structures: List[VisitorStructure] = []
+        self._last_collectible_spawn_at: float = 0.0
         self.plugin_engine: PluginEngine = PluginEngine(PROJECT_ROOT)
 
         self._running: bool = False
@@ -166,6 +175,7 @@ class WorldSimulation:
 
         if not self.load_state_if_exists():
             self._init_starter_world()
+        self._ensure_collectibles_and_missions(force=True)
 
     def _initial_civilization(self) -> CivilizationState:
         first_two = [
@@ -795,6 +805,18 @@ class WorldSimulation:
                     being.speech = ""
 
         self._prune_stale_visitors(now)
+        for v in self.visitors.values():
+            if v.chat_ttl > 0:
+                v.chat_ttl = max(0.0, v.chat_ttl - dt)
+                if v.chat_ttl == 0.0:
+                    v.chat_text = ""
+            if v.emote_ttl > 0:
+                v.emote_ttl = max(0.0, v.emote_ttl - dt)
+                if v.emote_ttl == 0.0:
+                    v.emote = ""
+
+        if (now - self._last_collectible_spawn_at) >= 20.0:
+            self._ensure_collectibles_and_missions()
 
         if self.paused:
             return
@@ -3262,6 +3284,10 @@ class WorldSimulation:
             civilization=self.civilization,
             visitor=self.visitor,
             visitors=list(self.visitors.values()),
+            collectibles=list(self.collectibles.values()),
+            missions=list(self.missions),
+            leaderboard=self.get_leaderboard(),
+            visitor_structures=list(self.visitor_structures),
         )
 
     def get_ws_signature(self) -> tuple:
@@ -3286,6 +3312,8 @@ class WorldSimulation:
             len(civ.deceased),
             sum(len(b.chat_history) for b in self.beings.values()),
             len(self.visitors),
+            len(self.collectibles),
+            len(self.visitor_structures),
         )
 
     def get_delta_snapshot(self) -> Dict[str, Any]:
@@ -3321,6 +3349,7 @@ class WorldSimulation:
             "wildlife": [w.model_dump() for w in self.civilization.ecosystem.wildlife],
             "visitor": self.visitor.model_dump(),
             "visitors": [v.model_dump() for v in self.visitors.values()],
+            "collectibles": [c.model_dump() for c in self.collectibles.values()],
         }
 
     # ------------------------------------------------------------------
@@ -3367,6 +3396,7 @@ class WorldSimulation:
             self._visitor_seq += 1
             clean_name = (name or "").strip()[:28] or ("Admin" if is_admin else f"Viajero {self._visitor_seq}")
             color = "#f59e0b" if is_admin else palette[(self._visitor_seq - 1) % len(palette)]
+            prof = self._get_or_create_visitor_profile(vid, clean_name)
             existing = VisitorPresence(
                 id=vid,
                 name=clean_name,
@@ -3375,6 +3405,11 @@ class WorldSimulation:
                 yaw=0.0,
                 is_admin=is_admin,
                 color=color,
+                points=int(prof["points"]),
+                rank=str(prof["rank"]),
+                cosmetic=str(prof["cosmetic"]),
+                mount=str(prof.get("mount", "none")),
+                inventory=dict(prof["inventory"]),
             )
             self.visitors[vid] = existing
         else:
@@ -3383,6 +3418,8 @@ class WorldSimulation:
                 existing.color = "#f59e0b"
             if name is not None and name.strip():
                 existing.name = name.strip()[:28]
+                prof = self._get_or_create_visitor_profile(vid, existing.name)
+                prof["name"] = existing.name
 
         if x is not None:
             existing.x = round(_clamp(float(x), 30.0, self.world_width - 30.0), 1)
@@ -3401,6 +3438,446 @@ class WorldSimulation:
                 self.visitor.name = existing.name
 
         return list(self.visitors.values())
+
+    # ------------------------------------------------------------------
+    # Gameplay de Visitantes 3D: Coleccionables, Misiones, Donaciones, Emotes y Cosméticos (0 tokens IA)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _rank_for_points(points: int) -> str:
+        if points >= 160:
+            return "Héroe de Alba"
+        if points >= 80:
+            return "Guardián"
+        if points >= 30:
+            return "Explorador"
+        return "Forastero"
+
+    def _get_or_create_visitor_profile(self, visitor_id: str, default_name: str = "Viajero") -> Dict[str, Any]:
+        prof = self._visitor_profiles.get(visitor_id)
+        if prof is None:
+            prof = {
+                "visitor_id": visitor_id,
+                "name": default_name[:28],
+                "points": 0,
+                "rank": "Forastero",
+                "cosmetic": "none",
+                "mount": "none",
+                "inventory": {"fish": 0, "herbs": 0, "wood": 0, "treasures": 0},
+                "mission_progress": {"herbs": 0, "fish": 0, "treasure": 0, "wood": 0, "donate": 0},
+                "last_emote_at": 0.0,
+            }
+            self._visitor_profiles[visitor_id] = prof
+        return prof
+
+    def _sync_profile_to_presence(self, visitor_id: str) -> None:
+        prof = self._visitor_profiles.get(visitor_id)
+        vis = self.visitors.get(visitor_id)
+        if prof and vis:
+            vis.points = int(prof["points"])
+            vis.rank = str(prof["rank"])
+            vis.cosmetic = str(prof["cosmetic"])
+            vis.mount = str(prof.get("mount", "none"))
+            vis.inventory = dict(prof["inventory"])
+
+    def _ensure_collectibles_and_missions(self, force: bool = False) -> None:
+        self._last_collectible_spawn_at = time.monotonic()
+
+        if not self.missions:
+            self.missions = [
+                VisitorMission(
+                    id="m_herbs",
+                    title="Juntá 3 hierbas en el Gran Bosque",
+                    kind="herbs",
+                    target_count=3,
+                    reward_points=35,
+                ),
+                VisitorMission(
+                    id="m_fish",
+                    title="Pescá 2 peces en los ríos o la Gran Laguna",
+                    kind="fish",
+                    target_count=2,
+                    reward_points=30,
+                ),
+                VisitorMission(
+                    id="m_treasure",
+                    title="Encontrá 1 cofre del tesoro oculto",
+                    kind="treasure",
+                    target_count=1,
+                    reward_points=45,
+                ),
+                VisitorMission(
+                    id="m_donate",
+                    title="Doná 2 recursos para ayudar al pueblo",
+                    kind="donate",
+                    target_count=2,
+                    reward_points=40,
+                ),
+            ]
+
+        if not force and len(self.collectibles) >= 13:
+            return
+
+        counts = {"herbs": 0, "fish": 0, "treasure": 0, "wood": 0}
+        for c in self.collectibles.values():
+            if c.kind in counts:
+                counts[c.kind] += 1
+
+        # 4 hierbas en el Gran Bosque (x: 840..1120, y: 510..710)
+        while counts["herbs"] < 4:
+            cid = f"col_h_{uuid.uuid4().hex[:6]}"
+            self.collectibles[cid] = WorldCollectible(
+                id=cid,
+                kind="herbs",
+                label="Hierbas Medicinales",
+                x=round(random.uniform(840.0, min(self.world_width - 45.0, 1120.0)), 1),
+                y=round(random.uniform(510.0, min(self.world_height - 45.0, 710.0)), 1),
+                points=10,
+            )
+            counts["herbs"] += 1
+
+        # 4 peces en el río principal (y ≈ 485 + sin(x*0.0045)*42) y Gran Laguna SE
+        while counts["fish"] < 4:
+            cid = f"col_f_{uuid.uuid4().hex[:6]}"
+            if counts["fish"] == 3:
+                fx = round(_clamp(self.world_width - 185.0 + random.uniform(-45.0, 45.0), 60.0, self.world_width - 45.0), 1)
+                fy = round(_clamp(self.world_height - 140.0 + random.uniform(-38.0, 38.0), 60.0, self.world_height - 45.0), 1)
+            else:
+                fx = round(random.uniform(140.0, self.world_width - 160.0), 1)
+                fy = round(_clamp(485.0 + math.sin(fx * 0.0045) * 42.0 + random.uniform(-14.0, 14.0), 60.0, self.world_height - 50.0), 1)
+            self.collectibles[cid] = WorldCollectible(
+                id=cid,
+                kind="fish",
+                label="Pez de Río",
+                x=fx,
+                y=fy,
+                points=12,
+            )
+            counts["fish"] += 1
+
+        # 3 cofres del tesoro (1 en la isla de la Gran Laguna, 2 en esquinas/frontera)
+        treasure_spots = [
+            (round(max(60.0, self.world_width - 217.0), 1), round(max(60.0, self.world_height - 154.0), 1)),
+            (round(random.uniform(70.0, 175.0), 1), round(random.uniform(660.0, self.world_height - 50.0), 1)),
+            (round(random.uniform(self.world_width - 180.0, self.world_width - 55.0), 1), round(random.uniform(70.0, 180.0), 1)),
+        ]
+        while counts["treasure"] < 3:
+            cid = f"col_t_{uuid.uuid4().hex[:6]}"
+            tx, ty = treasure_spots[counts["treasure"] % len(treasure_spots)]
+            self.collectibles[cid] = WorldCollectible(
+                id=cid,
+                kind="treasure",
+                label="Cofre del Tesoro",
+                x=tx,
+                y=ty,
+                points=25,
+            )
+            counts["treasure"] += 1
+
+        # 4 pilas de madera cerca del borde del bosque / frontera
+        while counts["wood"] < 4:
+            cid = f"col_w_{uuid.uuid4().hex[:6]}"
+            self.collectibles[cid] = WorldCollectible(
+                id=cid,
+                kind="wood",
+                label="Leña y Troncos",
+                x=round(random.uniform(760.0, self.world_width - 55.0), 1),
+                y=round(random.uniform(360.0, min(self.world_height - 45.0, 720.0)), 1),
+                points=10,
+            )
+            counts["wood"] += 1
+
+    def get_leaderboard(self, limit: int = 10) -> List[LeaderboardEntry]:
+        ranked = sorted(
+            self._visitor_profiles.values(),
+            key=lambda p: (int(p.get("points", 0)), p.get("name", "")),
+            reverse=True,
+        )
+        entries: List[LeaderboardEntry] = []
+        for p in ranked:
+            if int(p.get("points", 0)) <= 0 and p["visitor_id"] not in self.visitors:
+                continue
+            entries.append(
+                LeaderboardEntry(
+                    visitor_id=str(p["visitor_id"]),
+                    name=str(p["name"]),
+                    points=int(p["points"]),
+                    rank=str(p["rank"]),
+                    cosmetic=str(p["cosmetic"]),
+                )
+            )
+            if len(entries) >= limit:
+                break
+        return entries
+
+    def _advance_visitor_mission(self, prof: Dict[str, Any], kind: str) -> Optional[Dict[str, Any]]:
+        prog = prof["mission_progress"]
+        prog[kind] = int(prog.get(kind, 0)) + 1
+        for m in self.missions:
+            if m.kind == kind and prog[kind] >= m.target_count:
+                prog[kind] = 0
+                prof["points"] = int(prof["points"]) + m.reward_points
+                prof["rank"] = self._rank_for_points(int(prof["points"]))
+                return {"id": m.id, "title": m.title, "reward_points": m.reward_points}
+        return None
+
+    def visitor_collect(self, visitor_id: str, collectible_id: str) -> Dict[str, Any]:
+        col = self.collectibles.get(collectible_id)
+        if not col:
+            return {"ok": False, "message": "Ese recurso ya fue recogido por otro viajero."}
+
+        vis = self.visitors.get(visitor_id)
+        if vis is not None:
+            dist = math.hypot(vis.x - col.x, vis.y - col.y)
+            if dist > 135.0:
+                return {"ok": False, "message": "Acercate un poco más para recoger ese recurso."}
+
+        self.collectibles.pop(collectible_id, None)
+        prof = self._get_or_create_visitor_profile(visitor_id, vis.name if vis else "Viajero")
+        inv_key = "treasures" if col.kind == "treasure" else col.kind
+        prof["inventory"][inv_key] = int(prof["inventory"].get(inv_key, 0)) + 1
+
+        old_rank = str(prof["rank"])
+        prof["points"] = int(prof["points"]) + int(col.points)
+        prof["rank"] = self._rank_for_points(int(prof["points"]))
+
+        completed_mission = self._advance_visitor_mission(prof, col.kind)
+        rank_up = str(prof["rank"]) if str(prof["rank"]) != old_rank else ""
+        self._sync_profile_to_presence(visitor_id)
+
+        if len(self.collectibles) < 12:
+            self._ensure_collectibles_and_missions(force=True)
+
+        if completed_mission:
+            self._add_feed(
+                f"🏅 {prof['name']} completó la misión «{completed_mission['title']}» (+{completed_mission['reward_points']} pts)!",
+                kind="world",
+            )
+        if rank_up:
+            self._add_feed(f"⭐ ¡{prof['name']} ascendió al rango de {rank_up}!", kind="world")
+
+        return {
+            "ok": True,
+            "collected": col.model_dump(),
+            "points_gained": col.points + (completed_mission["reward_points"] if completed_mission else 0),
+            "mission_completed": completed_mission,
+            "rank_up": rank_up,
+            "points": prof["points"],
+            "rank": prof["rank"],
+            "inventory": dict(prof["inventory"]),
+            "leaderboard": [e.model_dump() for e in self.get_leaderboard()],
+        }
+
+    def visitor_donate(self, visitor_id: str, item: str) -> Dict[str, Any]:
+        clean_item = (item or "").strip().lower()
+        if clean_item not in ("fish", "herbs", "wood", "treasures"):
+            return {"ok": False, "message": "Recurso inválido. Usa: fish, herbs, wood o treasures."}
+
+        vis = self.visitors.get(visitor_id)
+        prof = self._get_or_create_visitor_profile(visitor_id, vis.name if vis else "Viajero")
+        if int(prof["inventory"].get(clean_item, 0)) < 1:
+            return {"ok": False, "message": f"No tenés '{clean_item}' en tu mochila para donar."}
+
+        prof["inventory"][clean_item] -= 1
+        civ = self.civilization
+        living = self._living_beings()
+        effect_msg = ""
+
+        if clean_item == "fish":
+            civ.food = round(min(500.0, civ.food + 12.0), 2)
+            effect_msg = "+12 comida para el pueblo"
+        elif clean_item == "herbs":
+            sick = [b for b in living if b.is_sick]
+            if sick:
+                target = sick[0]
+                target.is_sick = False
+                target.illness = ""
+                target.needs.health = round(_clamp(target.needs.health + 18.0), 1)
+                effect_msg = f"curó a {target.name} (+18 salud)"
+            elif living:
+                target = min(living, key=lambda b: b.needs.health)
+                target.needs.health = round(_clamp(target.needs.health + 8.0), 1)
+                effect_msg = f"+8 salud para {target.name}"
+            else:
+                effect_msg = "hierbas guardadas en la enfermería"
+        elif clean_item == "wood":
+            civ.materials = round(min(500.0, civ.materials + 10.0), 2)
+            civ.ecosystem.firewood = round(min(120.0, civ.ecosystem.firewood + 8.0), 2)
+            effect_msg = "+10 materiales y +8 leña"
+        else:  # treasures
+            civ.science = round(civ.science + 20.0, 2)
+            for b in living:
+                b.needs.mood = round(_clamp(b.needs.mood + 15.0), 1)
+            effect_msg = "+20 ciencia y +15 ánimo general"
+
+        old_rank = str(prof["rank"])
+        prof["points"] = int(prof["points"]) + 20
+        prof["rank"] = self._rank_for_points(int(prof["points"]))
+        completed_mission = self._advance_visitor_mission(prof, "donate")
+        rank_up = str(prof["rank"]) if str(prof["rank"]) != old_rank else ""
+        self._sync_profile_to_presence(visitor_id)
+
+        self._add_feed(f"🎁 {prof['name']} donó {clean_item} a {civ.name}: {effect_msg} (+20 pts).", kind="world")
+        if completed_mission:
+            self._add_feed(
+                f"🏅 {prof['name']} completó «{completed_mission['title']}» (+{completed_mission['reward_points']} pts)!",
+                kind="world",
+            )
+        if rank_up:
+            self._add_feed(f"⭐ ¡{prof['name']} ascendió al rango de {rank_up}!", kind="world")
+
+        return {
+            "ok": True,
+            "effect": effect_msg,
+            "points": prof["points"],
+            "rank": prof["rank"],
+            "rank_up": rank_up,
+            "mission_completed": completed_mission,
+            "inventory": dict(prof["inventory"]),
+            "leaderboard": [e.model_dump() for e in self.get_leaderboard()],
+        }
+
+    def visitor_emote_or_chat(
+        self,
+        visitor_id: str,
+        emote: Optional[str] = None,
+        chat: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        vis = self.visitors.get(visitor_id)
+        if vis is None:
+            return {"ok": False, "message": "Entrá en modo 3D primero para enviar gestos o mensajes."}
+
+        prof = self._get_or_create_visitor_profile(visitor_id, vis.name)
+        now = time.monotonic()
+        if (now - float(prof.get("last_emote_at", 0.0))) < 1.5:
+            return {"ok": False, "message": "Esperá un instante antes de enviar otro mensaje o gesto."}
+
+        clean_emote = (emote or "").strip()[:8]
+        raw_chat = (chat or "").replace("\r", " ").replace("\n", " ").replace("<", "").replace(">", "").strip()
+        clean_chat = raw_chat[:90]
+
+        if not clean_emote and not clean_chat:
+            return {"ok": False, "message": "Enviá un gesto o un mensaje corto."}
+
+        prof["last_emote_at"] = now
+        if clean_emote:
+            vis.emote = clean_emote
+            vis.emote_ttl = 4.5
+        if clean_chat:
+            vis.chat_text = clean_chat
+            vis.chat_ttl = 6.5
+
+        return {"ok": True, "emote": vis.emote, "chat_text": vis.chat_text}
+
+    def visitor_set_cosmetic(self, visitor_id: str, cosmetic: str) -> Dict[str, Any]:
+        thresholds = {"none": 0, "hat": 30, "cape": 80, "aura": 160}
+        clean_c = (cosmetic or "none").strip().lower()
+        if clean_c not in thresholds:
+            return {"ok": False, "message": "Cosmético inválido. Opciones: none, hat, cape, aura."}
+
+        vis = self.visitors.get(visitor_id)
+        prof = self._get_or_create_visitor_profile(visitor_id, vis.name if vis else "Viajero")
+        pts = int(prof["points"])
+        req_pts = thresholds[clean_c]
+        if pts < req_pts:
+            return {
+                "ok": False,
+                "message": f"Necesitás {req_pts} puntos para desbloquear '{clean_c}' (tenés {pts}).",
+            }
+
+        prof["cosmetic"] = clean_c
+        self._sync_profile_to_presence(visitor_id)
+        return {"ok": True, "cosmetic": clean_c, "points": pts, "rank": prof["rank"]}
+
+    def visitor_set_mount(self, visitor_id: str, mount: str) -> Dict[str, Any]:
+        clean_m = (mount or "none").strip().lower()
+        if clean_m not in ("none", "horse", "boat"):
+            return {"ok": False, "message": "Montura inválida. Opciones: none, horse, boat."}
+
+        vis = self.visitors.get(visitor_id)
+        prof = self._get_or_create_visitor_profile(visitor_id, vis.name if vis else "Viajero")
+        prof["mount"] = clean_m
+        self._sync_profile_to_presence(visitor_id)
+        return {
+            "ok": True,
+            "mount": clean_m,
+            "visitor": vis.model_dump() if vis else None,
+        }
+
+    def visitor_place_structure(
+        self,
+        visitor_id: str,
+        kind: str,
+        text: str,
+        x: float,
+        y: float,
+    ) -> Dict[str, Any]:
+        clean_k = (kind or "").strip().lower()
+        costs = {"campfire": 1, "sign": 1, "cabin": 3}
+        labels = {"campfire": "Fogata", "sign": "Cartel", "cabin": "Cabaña de Viajero"}
+        rewards = {"campfire": 25, "sign": 25, "cabin": 40}
+
+        if clean_k not in costs:
+            return {"ok": False, "message": "Tipo de estructura inválido. Usa: campfire, sign o cabin."}
+
+        if len(self.visitor_structures) >= 25:
+            return {"ok": False, "message": "El mundo alcanzó el máximo de 25 estructuras de viajeros."}
+
+        owned_count = sum(1 for s in self.visitor_structures if s.owner_id == visitor_id)
+        if owned_count >= 3:
+            return {"ok": False, "message": "Ya alcanzaste el máximo de 3 estructuras personales en el mundo."}
+
+        cx = round(_clamp(float(x), 40.0, self.world_width - 40.0), 1)
+        cy = round(_clamp(float(y), 40.0, self.world_height - 40.0), 1)
+        for existing in self.visitor_structures:
+            if math.hypot(existing.x - cx, existing.y - cy) < 32.0:
+                return {"ok": False, "message": "Hay otra estructura demasiado cerca; elegí un espacio libre."}
+
+        vis = self.visitors.get(visitor_id)
+        prof = self._get_or_create_visitor_profile(visitor_id, vis.name if vis else "Viajero")
+        wood_cost = costs[clean_k]
+        if int(prof["inventory"].get("wood", 0)) < wood_cost:
+            return {
+                "ok": False,
+                "message": f"Necesitás {wood_cost} de madera (juntá madera en el bosque o frontera).",
+            }
+
+        clean_text = (text or "").replace("\r", " ").replace("\n", " ").replace("<", "").replace(">", "").strip()[:60]
+        prof["inventory"]["wood"] -= wood_cost
+
+        struct = VisitorStructure(
+            id=f"vs_{uuid.uuid4().hex[:8]}",
+            kind=clean_k,
+            owner_id=visitor_id,
+            owner_name=str(prof["name"]),
+            text=clean_text,
+            x=cx,
+            y=cy,
+            created_at=self.format_time(),
+        )
+        self.visitor_structures.append(struct)
+
+        old_rank = str(prof["rank"])
+        pts_gain = rewards[clean_k]
+        prof["points"] = int(prof["points"]) + pts_gain
+        prof["rank"] = self._rank_for_points(int(prof["points"]))
+        rank_up = str(prof["rank"]) if str(prof["rank"]) != old_rank else ""
+        self._sync_profile_to_presence(visitor_id)
+
+        label = labels[clean_k]
+        note = f" («{clean_text}»)" if clean_text else ""
+        self._add_feed(f"🏕️ {prof['name']} construyó un/a {label}{note} (+{pts_gain} pts).", kind="world")
+        if rank_up:
+            self._add_feed(f"⭐ ¡{prof['name']} ascendió al rango de {rank_up}!", kind="world")
+
+        return {
+            "ok": True,
+            "message": f"¡Construiste {label} (+{pts_gain} pts)!",
+            "structure": struct.model_dump(),
+            "visitor": vis.model_dump() if vis else None,
+            "points": prof["points"],
+            "rank": prof["rank"],
+            "inventory": dict(prof["inventory"]),
+        }
 
     # ------------------------------------------------------------------
     # Viajero 3D, Karma, Ayuntamiento y Guardia del Pueblo
@@ -3647,6 +4124,7 @@ class WorldSimulation:
             "civilization": self.civilization.model_dump(),
             "beings": [b.model_dump() for b in self.beings.values()],
             "feed": [f.model_dump() for f in self.feed[:40]],
+            "visitor_structures": [s.model_dump() for s in self.visitor_structures],
         }
         target.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         if not silent:
@@ -3702,6 +4180,9 @@ class WorldSimulation:
             self._last_world_cycle_at = now - 35.0
 
             self.feed = [FeedItem.model_validate(f) for f in raw.get("feed", [])]
+            self.visitor_structures = [
+                VisitorStructure.model_validate(s) for s in raw.get("visitor_structures", [])
+            ]
             if not self.beings:
                 return False
             self._add_feed("📂 Mundo restaurado desde el último guardado.", kind="world")
