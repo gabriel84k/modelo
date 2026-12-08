@@ -108,7 +108,7 @@ async def auth_logout(response: Response) -> Dict[str, Any]:
 
 
 def _sanitize_world_for_guest(payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Oculta detalles de configuración de IA para usuarios invitados."""
+    """Oculta detalles de configuración de IA y código auto-generado para usuarios invitados."""
     if "ai_config" in payload and isinstance(payload["ai_config"], dict):
         connected = bool(payload["ai_config"].get("connected", False))
         payload["ai_config"] = {
@@ -123,6 +123,9 @@ def _sanitize_world_for_guest(payload: Dict[str, Any]) -> Dict[str, Any]:
             "has_backup_api_key": False,
             "active_model": "",
         }
+    if "civilization" in payload and isinstance(payload["civilization"], dict):
+        payload["civilization"]["code_proposals"] = []
+        payload["civilization"]["plugins"] = []
     return payload
 
 
@@ -244,7 +247,7 @@ async def hold_civilization_vote(req: VoteRequest = VoteRequest()) -> Dict[str, 
     return await simulation.hold_faction_vote(topic=req.topic)
 
 
-@app.get("/api/civilization/export-wisdom")
+@app.get("/api/civilization/export-wisdom", dependencies=[Depends(require_admin)])
 async def export_civilization_wisdom(format: str = "md"):
     """Exporta toda la sabiduría recolectada (descubrimientos, inventos, leyes, plugins, propuestas y memorias)."""
     snap = simulation.get_snapshot()

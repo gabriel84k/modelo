@@ -2537,7 +2537,10 @@ body.guest-mode #chat-form,
 body.guest-mode #btn-evolve-style,
 body.guest-mode #btn-reset-style,
 body.guest-mode #btn-call-vote,
-body.guest-mode #btn-call-council {
+body.guest-mode #btn-call-council,
+body.guest-mode [data-civ-tab="universe"],
+body.guest-mode #civ-panel-universe,
+body.guest-mode a[href*="/api/civilization/export-wisdom"] {
   display: none !important;
 }
 
