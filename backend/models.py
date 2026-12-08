@@ -568,6 +568,30 @@ FRONTIER_ZONE_POOL: List[Dict[str, str]] = [
 ]
 
 
+class VisitorState(BaseModel):
+    active: bool = False
+    name: str = "El Viajero"
+    x: float = 600.0
+    y: float = 400.0
+    health: float = 100.0
+    karma: int = 0  # -100..+100
+    wanted_level: int = 0  # 0..3
+    status: str = "libre"  # "libre" | "perseguido" | "arrestado"
+    jailed_seconds: float = 0.0
+
+
+class VisitorMoveRequest(BaseModel):
+    active: bool = True
+    x: Optional[float] = None
+    y: Optional[float] = None
+    name: Optional[str] = Field(default=None, max_length=40)
+
+
+class VisitorInteractRequest(BaseModel):
+    target_id: str = Field(..., min_length=1, max_length=32)
+    action: str = Field(..., max_length=20)  # "gift" | "heal" | "harm"
+
+
 class WorldSnapshot(BaseModel):
     day: int
     hour: float
@@ -582,6 +606,7 @@ class WorldSnapshot(BaseModel):
     feed: List[FeedItem]
     ai_config: AIConfigPublic
     civilization: CivilizationState = Field(default_factory=CivilizationState)
+    visitor: VisitorState = Field(default_factory=VisitorState)
 
 
 DISCOVERY_MILESTONES: List[tuple[float, str]] = [

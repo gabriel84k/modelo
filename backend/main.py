@@ -39,6 +39,8 @@ from .models import (
     SimControlRequest,
     TalkRequest,
     TogglePluginRequest,
+    VisitorInteractRequest,
+    VisitorMoveRequest,
     VoteRequest,
     WorldEventRequest,
     WorldSnapshot,
@@ -422,6 +424,20 @@ async def evolve_world_style(req: EvolveStyleRequest = EvolveStyleRequest()) -> 
 @app.post("/api/world/reset-style", dependencies=[Depends(require_admin)])
 async def reset_world_style() -> Dict[str, Any]:
     return simulation.reset_world_style()
+
+
+@app.post("/api/visitor/state", dependencies=[Depends(require_admin)])
+async def update_visitor(req: VisitorMoveRequest) -> Dict[str, Any]:
+    v = simulation.update_visitor_state(active=req.active, x=req.x, y=req.y, name=req.name)
+    return {"ok": True, "visitor": v.model_dump()}
+
+
+@app.post("/api/visitor/interact", dependencies=[Depends(require_admin)])
+async def interact_as_visitor(req: VisitorInteractRequest) -> Dict[str, Any]:
+    try:
+        return simulation.visitor_interact(req.target_id, req.action)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"No se encontró el habitante '{req.target_id}'.")
 
 
 @app.post("/api/beings/{being_id}/create-plugin", dependencies=[Depends(require_admin)])

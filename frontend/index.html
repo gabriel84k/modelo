@@ -85,6 +85,10 @@
           🔄 <span class="hide-sm">Reiniciar</span>
         </button>
 
+        <button id="btn-enter-3d" class="btn btn-accent admin-only" title="Entrar al mundo en 3D en primera persona como un muñequito">
+          🕶️ <span class="hide-sm">Entrar en 3D</span>
+        </button>
+
         <button id="btn-auth-toggle" class="btn btn-ghost" title="Iniciar sesión como Administrador o modo Invitado">
           🔒 <span id="auth-btn-label" class="hide-sm">Admin</span>
         </button>
@@ -733,6 +737,62 @@
             <button type="submit" id="btn-auth-submit" class="btn btn-primary">🔓 Entrar</button>
           </div>
         </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Overlay: Modo 3D Primera Persona -->
+  <div id="world-3d-overlay" class="world-3d-overlay hidden">
+    <div id="world-3d-canvas-host" class="world-3d-canvas-host"></div>
+
+    <!-- Retícula central -->
+    <div class="fp-crosshair">+</div>
+
+    <!-- HUD superior -->
+    <div class="fp-hud-top">
+      <div class="fp-hud-left">
+        <div class="fp-pill">🕶️ <strong>Primera Persona 3D</strong> · <span id="fp-controls-hint">Clic para mirar · WASD mover · Shift correr</span></div>
+        <div class="fp-pill">⚖️ Karma: <strong id="fp-karma">0</strong> · <span id="fp-wanted">Pacífico</span></div>
+      </div>
+      <button type="button" id="btn-exit-3d" class="btn btn-secondary btn-sm">🗺️ Volver a 2D</button>
+    </div>
+
+    <!-- Banner de Arresto / Persecución -->
+    <div id="fp-alert-banner" class="fp-alert-banner hidden"></div>
+
+    <!-- Prompt de Interacción Cara a Cara -->
+    <div id="fp-interact-bar" class="fp-interact-bar hidden">
+      <div class="fp-target-title">
+        <strong id="fp-target-name">Habitante</strong>
+        <span id="fp-target-meta" class="stage-pill">Habitante</span>
+      </div>
+      <div class="fp-target-actions">
+        <button type="button" id="fp-btn-talk" class="btn btn-primary btn-sm">💬 [E] Hablar</button>
+        <button type="button" id="fp-btn-gift" class="btn btn-secondary btn-sm">🎁 [G] Ayudar</button>
+        <button type="button" id="fp-btn-harm" class="btn btn-danger btn-sm">⚔️ [F] Atacar</button>
+      </div>
+    </div>
+
+    <!-- Chat rápido cara a cara dentro del 3D -->
+    <div id="fp-chat-box" class="fp-chat-box hidden">
+      <div class="fp-chat-head">
+        <strong id="fp-chat-title">💬 Hablando con...</strong>
+        <button type="button" id="fp-chat-close" class="btn-icon">✕</button>
+      </div>
+      <div id="fp-chat-reply" class="fp-chat-reply">Escribí algo para hablarle cara a cara...</div>
+      <form id="fp-chat-form" class="chat-form" style="padding:8px 0 0;">
+        <input id="fp-chat-input" type="text" placeholder="Decile algo cara a cara..." maxlength="400" autocomplete="off" />
+        <button type="submit" id="fp-chat-send" class="btn btn-primary btn-sm">Enviar</button>
+      </form>
+    </div>
+
+    <!-- Controles táctiles D-pad para celulares -->
+    <div class="fp-mobile-pad">
+      <button type="button" class="fp-pad-btn" data-dir="up">▲</button>
+      <div class="fp-pad-row">
+        <button type="button" class="fp-pad-btn" data-dir="left">◀</button>
+        <button type="button" class="fp-pad-btn" data-dir="down">▼</button>
+        <button type="button" class="fp-pad-btn" data-dir="right">▶</button>
       </div>
     </div>
   </div>

@@ -399,7 +399,12 @@ function applySnapshot(snap) {
     if (Array.isArray(snap.wildlife) && cur.civilization?.ecosystem) {
       cur.civilization.ecosystem.wildlife = snap.wildlife;
     }
+    if (snap.visitor) {
+      cur.visitor = snap.visitor;
+      update3DHudFromVisitor(cur.visitor);
+    }
     renderer.setSnapshot(cur);
+    world3dInstance?.updateSnapshot(cur);
     els.worldDay.textContent = `Día ${cur.day ?? 1}`;
     els.worldTime.textContent = cur.time_str || "08:00";
     els.worldWeather.textContent = formatWeather(cur.weather);
@@ -408,6 +413,8 @@ function applySnapshot(snap) {
 
   state.snapshot = snap;
   renderer.setSnapshot(snap);
+  if (snap.visitor) update3DHudFromVisitor(snap.visitor);
+  world3dInstance?.updateSnapshot(snap);
 
   // Top bar status
   els.worldDay.textContent = `Día ${snap.day ?? 1}`;
@@ -2658,6 +2665,157 @@ $("auth-login-form")?.addEventListener("submit", async (e) => {
   } finally {
     if (btn) btn.disabled = false;
   }
+});
+
+// --- Modo 3D Primera Persona (Three.js) + Karma / Guardias ---
+let world3dInstance = null;
+let fpChatTarget = null;
+
+function update3DHudFromVisitor(v) {
+  if (!v) return;
+  const karmaEl = $("fp-karma");
+  const wantedEl = $("fp-wanted");
+  const alertEl = $("fp-alert-banner");
+  if (karmaEl) {
+    const k = Number(v.karma || 0);
+    karmaEl.textContent = k > 0 ? `+${k}` : String(k);
+    karmaEl.style.color = k >= 10 ? "#4ade80" : k <= -10 ? "#f87171" : "#f8fafc";
+  }
+  if (wantedEl) {
+    const wl = Number(v.wanted_level || 0);
+    wantedEl.textContent = wl > 0 ? `Búsqueda ${"⭐".repeat(wl)}` : "Pacífico";
+  }
+  if (alertEl) {
+    if (v.status === "arrestado") {
+      alertEl.textContent = `⛓️ ARRESTADO EN EL AYUNTAMIENTO — Liberación en ${Math.ceil(v.jailed_seconds || 0)}s`;
+      alertEl.classList.remove("hidden");
+    } else if (v.status === "perseguido" && (v.wanted_level || 0) > 0) {
+      alertEl.textContent = `🚔 ¡ALERTA! LA GUARDIA DEL AYUNTAMIENTO TE ESTÁ PERSIGUIENDO (${"⭐".repeat(v.wanted_level)})`;
+      alertEl.classList.remove("hidden");
+    } else {
+      alertEl.classList.add("hidden");
+    }
+  }
+}
+
+async function handle3DInteract(action, being) {
+  if (!being) return;
+  if (action === "talk") {
+    fpChatTarget = being;
+    $("fp-chat-title").textContent = `💬 Hablando con ${being.name} (${being.role || "Habitante"})`;
+    $("fp-chat-reply").textContent = being.speech || being.thought || "Te mira con curiosidad...";
+    $("fp-chat-box").classList.remove("hidden");
+    setTimeout(() => $("fp-chat-input")?.focus(), 40);
+    return;
+  }
+  try {
+    const res = await apiJson("/api/visitor/interact", {
+      method: "POST",
+      body: JSON.stringify({ target_id: being.id, action }),
+    });
+    if (res?.visitor) update3DHudFromVisitor(res.visitor);
+    showToast(res?.message || "Acción realizada", action === "harm" ? "error" : "success");
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+$("btn-enter-3d")?.addEventListener("click", async () => {
+  const overlay = $("world-3d-overlay");
+  const host = $("world-3d-canvas-host");
+  if (!overlay || !host) return;
+  try {
+    const mod = await import("/static/world3d.js");
+    overlay.classList.remove("hidden");
+    await apiJson("/api/visitor/state", {
+      method: "POST",
+      body: JSON.stringify({ active: true }),
+    });
+    world3dInstance = new mod.World3DMode(host, {
+      onSyncPos: (x, y) => {
+        apiJson("/api/visitor/state", {
+          method: "POST",
+          body: JSON.stringify({ active: true, x, y }),
+        }).catch(() => {});
+      },
+      onNearestChange: (being) => {
+        const bar = $("fp-interact-bar");
+        if (!bar) return;
+        if (being) {
+          $("fp-target-name").textContent = being.name;
+          $("fp-target-meta").textContent = `${being.role || "Habitante"} · ❤️ ${Math.round(being.needs?.health ?? 100)}%`;
+          bar.classList.remove("hidden");
+        } else {
+          bar.classList.add("hidden");
+        }
+      },
+      onInteract: (action, being) => handle3DInteract(action, being),
+    });
+    await world3dInstance.start(state.snapshot);
+    if (state.snapshot?.visitor) update3DHudFromVisitor(state.snapshot.visitor);
+    showToast("🕶️ Entraste al mundo en 3D (WASD para caminar, clic para girar cámara).", "success");
+  } catch (err) {
+    overlay.classList.add("hidden");
+    showToast(`No se pudo iniciar el modo 3D: ${err.message}`, "error");
+  }
+});
+
+$("btn-exit-3d")?.addEventListener("click", async () => {
+  $("world-3d-overlay")?.classList.add("hidden");
+  $("fp-chat-box")?.classList.add("hidden");
+  $("fp-interact-bar")?.classList.add("hidden");
+  world3dInstance?.stop();
+  world3dInstance = null;
+  fpChatTarget = null;
+  apiJson("/api/visitor/state", { method: "POST", body: JSON.stringify({ active: false }) }).catch(() => {});
+});
+
+$("fp-btn-talk")?.addEventListener("click", () => handle3DInteract("talk", world3dInstance?.nearestBeing));
+$("fp-btn-gift")?.addEventListener("click", () => handle3DInteract("gift", world3dInstance?.nearestBeing));
+$("fp-btn-harm")?.addEventListener("click", () => handle3DInteract("harm", world3dInstance?.nearestBeing));
+$("fp-chat-close")?.addEventListener("click", () => {
+  $("fp-chat-box")?.classList.add("hidden");
+  fpChatTarget = null;
+});
+
+$("fp-chat-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!fpChatTarget) return;
+  const inp = $("fp-chat-input");
+  const btn = $("fp-chat-send");
+  const text = inp?.value.trim();
+  if (!text) return;
+  inp.value = "";
+  if (btn) btn.disabled = true;
+  $("fp-chat-reply").textContent = `⏳ ${fpChatTarget.name} está pensando...`;
+  try {
+    const res = await apiJson(`/api/beings/${encodeURIComponent(fpChatTarget.id)}/talk`, {
+      method: "POST",
+      body: JSON.stringify({ message: text }),
+    });
+    $("fp-chat-reply").textContent = res.reply || "...";
+    if (res.reply) speakBeingReply(res.reply, res.being || fpChatTarget);
+  } catch (err) {
+    $("fp-chat-reply").textContent = `Error: ${err.message}`;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
+// Controles táctiles D-pad en 3D para celulares
+document.querySelectorAll(".fp-pad-btn").forEach((btn) => {
+  const dir = btn.dataset.dir;
+  const setMove = (on) => {
+    if (!world3dInstance) return;
+    if (dir === "up") world3dInstance.touchMove.y = on ? 1 : 0;
+    if (dir === "down") world3dInstance.touchMove.y = on ? -1 : 0;
+    if (dir === "left") world3dInstance.touchMove.x = on ? -1 : 0;
+    if (dir === "right") world3dInstance.touchMove.x = on ? 1 : 0;
+  };
+  btn.addEventListener("touchstart", (e) => { e.preventDefault(); setMove(true); }, { passive: false });
+  btn.addEventListener("touchend", () => setMove(false));
+  btn.addEventListener("mousedown", () => setMove(true));
+  btn.addEventListener("mouseup", () => setMove(false));
 });
 
 // --- Boot ---

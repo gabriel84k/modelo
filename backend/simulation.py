@@ -43,6 +43,7 @@ from .models import (
     Relationship,
     SEASONS,
     STARTER_PROFILES,
+    VisitorState,
     VoteRecord,
     WORLD_HEIGHT,
     WORLD_WIDTH,
@@ -130,6 +131,7 @@ class WorldSimulation:
         self.beings: Dict[str, Being] = {}
         self.feed: List[FeedItem] = []
         self.civilization: CivilizationState = self._initial_civilization()
+        self.visitor: VisitorState = VisitorState()
         self.plugin_engine: PluginEngine = PluginEngine(PROJECT_ROOT)
 
         self._running: bool = False
@@ -924,6 +926,7 @@ class WorldSimulation:
 
         # Ecosistema vivo: fauna, estaciones, leña invernal y reforestación
         self._update_ecosystem_and_wildlife(dt, sim_hours, living)
+        self._update_visitor_and_guards(dt, living)
 
         # Facciones, comercio/caridad autónoma y votaciones democráticas
         self._assign_and_sync_factions(living)
@@ -3248,6 +3251,7 @@ class WorldSimulation:
             feed=list(self.feed[:35]),
             ai_config=self.ai.get_public_config(),
             civilization=self.civilization,
+            visitor=self.visitor,
         )
 
     def get_ws_signature(self) -> tuple:
@@ -3304,7 +3308,226 @@ class WorldSimulation:
                 for b in self.beings.values()
             ],
             "wildlife": [w.model_dump() for w in self.civilization.ecosystem.wildlife],
+            "visitor": self.visitor.model_dump(),
         }
+
+    # ------------------------------------------------------------------
+    # Viajero 3D, Karma, Ayuntamiento y Guardia del Pueblo
+    # ------------------------------------------------------------------
+    def _ensure_town_hall_and_guards(self, living: List[Being]) -> List[Being]:
+        """Garantiza que exista el Ayuntamiento y al menos 2 Guardias protegiendo la aldea."""
+        if not any(b.id == "town_hall" for b in self.civilization.buildings):
+            self.civilization.buildings.append(
+                Building(
+                    id="town_hall",
+                    name="Ayuntamiento y Cuartel",
+                    kind="town_hall",
+                    x=495.0,
+                    y=310.0,
+                    progress=100.0,
+                    completed=True,
+                    built_by="Consejo Fundador",
+                )
+            )
+        guards = [b for b in living if b.role == "Guardia"]
+        if len(guards) < 2 and len(living) < MAX_LIVING_BEINGS:
+            needed = 2 - len(guards)
+            guard_names = ["Capitán Vargas", "Guardia Sofía", "Centinela Cruz", "Guardia Bruno"]
+            existing = {b.name.lower() for b in self.beings.values()}
+            for _ in range(needed):
+                gname = next((n for n in guard_names if n.lower() not in existing), f"Guardia {len(self.beings)+1}")
+                existing.add(gname.lower())
+                gx, gy = self._random_point_in_zone("plaza")
+                gid = uuid.uuid4().hex[:8]
+                g = Being(
+                    id=gid,
+                    name=gname,
+                    age_days=14.0,
+                    life_stage="Adulto",
+                    color="#1d4ed8",
+                    hair_color="#0f172a",
+                    x=gx,
+                    y=gy,
+                    target_x=495.0,
+                    target_y=325.0,
+                    zone="plaza",
+                    circumstances=BirthCircumstances(
+                        origin="Guardia del Ayuntamiento",
+                        birthplace="Plaza Central",
+                        personality="vigilante, justo, valiente",
+                        ambition="Proteger a los ciudadanos de cualquier amenaza",
+                        starting_story="Juró cuidar la paz del pueblo y hacer cumplir las leyes del Ayuntamiento.",
+                    ),
+                    needs=Needs(health=100.0, hunger=85.0, energy=90.0, mood=78.0, social=70.0, wealth=45.0, knowledge=35.0),
+                    role="Guardia",
+                    faction="Arquitectos",
+                    current_action="wander",
+                    action_label="Patrullando el pueblo",
+                    thought="Mantengo vigilada la plaza para proteger a todos.",
+                )
+                self.beings[gid] = g
+                self._next_decision_at[gid] = time.monotonic() + 25.0
+                self._next_wander_at[gid] = time.monotonic() + 4.0
+                guards.append(g)
+        return guards
+
+    def _update_visitor_and_guards(self, dt: float, living: List[Being]) -> None:
+        guards = self._ensure_town_hall_and_guards(living)
+        v = self.visitor
+
+        if v.status == "arrestado":
+            v.jailed_seconds = round(max(0.0, v.jailed_seconds - dt), 1)
+            v.x, v.y = 495.0, 310.0
+            if v.jailed_seconds <= 0.0:
+                v.status = "libre"
+                v.wanted_level = 0
+                self._add_feed(
+                    f"⚖️ {v.name} cumplió su condena en el Ayuntamiento y fue liberado bajo vigilancia.",
+                    kind="event",
+                )
+            return
+
+        if v.active and v.wanted_level > 0:
+            v.status = "perseguido"
+            chase_speed = (128.0 + v.wanted_level * 22.0) * max(0.8, min(2.0, self.speed))
+            for g in guards:
+                g.current_action = "guard_chase"
+                g.action_label = f"🚔 Persiguiendo a {v.name}!"
+                g.target_x = v.x
+                g.target_y = v.y
+                dx = v.x - g.x
+                dy = v.y - g.y
+                dist = math.hypot(dx, dy)
+                if dist > 2.0:
+                    step = min(dist, chase_speed * dt)
+                    g.x = round(_clamp(g.x + (dx / dist) * step, 30.0, self.world_width - 30.0), 1)
+                    g.y = round(_clamp(g.y + (dy / dist) * step, 30.0, self.world_height - 30.0), 1)
+                if dist < 34.0:
+                    v.status = "arrestado"
+                    v.jailed_seconds = 15.0
+                    v.x, v.y = 495.0, 310.0
+                    g.speech = "¡Quedas arrestado en nombre del Ayuntamiento!"
+                    g.speech_ttl = 6.0
+                    self._add_feed(
+                        f"🚔 {g.name} capturó y arrestó a {v.name} en el calabozo del Ayuntamiento (15s).",
+                        kind="event",
+                        being_id=g.id,
+                    )
+                    self._add_memory(g, f"Capturó y arrestó al extranjero {v.name} por crímenes en el pueblo.", kind="event")
+                    break
+        else:
+            if v.status == "perseguido":
+                v.status = "libre"
+
+    def update_visitor_state(
+        self,
+        active: bool,
+        x: Optional[float] = None,
+        y: Optional[float] = None,
+        name: Optional[str] = None,
+    ) -> VisitorState:
+        was_active = self.visitor.active
+        self.visitor.active = bool(active)
+        if name and name.strip():
+            self.visitor.name = name.strip()[:40]
+        if self.visitor.status != "arrestado":
+            if x is not None:
+                self.visitor.x = round(_clamp(float(x), 30.0, self.world_width - 30.0), 1)
+            if y is not None:
+                self.visitor.y = round(_clamp(float(y), 30.0, self.world_height - 30.0), 1)
+        if active and not was_active:
+            self._add_feed(f"🕶️ {self.visitor.name} ingresó físicamente al mundo en 3D.", kind="world")
+        elif not active and was_active:
+            self._add_feed(f"🗺️ {self.visitor.name} regresó a la vista de observador.", kind="info")
+        return self.visitor
+
+    def visitor_interact(self, target_id: str, action: str) -> Dict[str, Any]:
+        if self.visitor.status == "arrestado":
+            return {
+                "ok": False,
+                "message": f"Estás arrestado en el Ayuntamiento ({int(self.visitor.jailed_seconds)}s restantes).",
+                "visitor": self.visitor.model_dump(),
+            }
+        target = self.beings.get(target_id)
+        if not target:
+            raise KeyError(target_id)
+        if not target.alive:
+            return {
+                "ok": False,
+                "message": f"{target.name} ya falleció.",
+                "visitor": self.visitor.model_dump(),
+            }
+
+        act = (action or "").strip().lower()
+        v = self.visitor
+
+        if act in ("gift", "heal"):
+            if act == "heal" or target.is_sick:
+                target.needs.health = round(_clamp(target.needs.health + 28.0), 1)
+                if target.is_sick:
+                    target.is_sick = False
+                    target.illness = ""
+                target.needs.mood = round(_clamp(target.needs.mood + 14.0), 1)
+                v.karma = int(_clamp(v.karma + 15, -100, 100))
+                if v.wanted_level > 0 and v.karma >= 0:
+                    v.wanted_level = max(0, v.wanted_level - 1)
+                target.speech = "¡Gracias Viajero! Me salvaste la salud."
+                target.speech_ttl = 6.0
+                msg = f"💚 Ayudaste y curaste a {target.name} (+15 Karma)."
+                self._add_memory(target, f"El extranjero {v.name} me ayudó y curó generosamente.", kind="life")
+                self._add_feed(f"💚 {v.name} curó y ayudó a {target.name}.", kind="info", being_id=target.id)
+            else:
+                target.needs.hunger = round(_clamp(target.needs.hunger + 22.0), 1)
+                target.needs.mood = round(_clamp(target.needs.mood + 15.0), 1)
+                target.inventory["pan"] = int(target.inventory.get("pan", 0)) + 1
+                v.karma = int(_clamp(v.karma + 10, -100, 100))
+                if v.wanted_level > 0 and v.karma >= 10:
+                    v.wanted_level = max(0, v.wanted_level - 1)
+                target.speech = "¡Qué gesto tan noble! Muchas gracias."
+                target.speech_ttl = 6.0
+                msg = f"🎁 Le regalaste provisiones a {target.name} (+10 Karma)."
+                self._add_memory(target, f"El extranjero {v.name} me regaló pan y amabilidad.", kind="life")
+                self._add_feed(f"🎁 {v.name} le regaló provisiones a {target.name}.", kind="info", being_id=target.id)
+            return {"ok": True, "message": msg, "target": target.model_dump(), "visitor": v.model_dump()}
+
+        if act == "harm":
+            dmg = 42.0
+            target.needs.health = round(_clamp(target.needs.health - dmg), 1)
+            target.needs.mood = round(_clamp(target.needs.mood - 28.0), 1)
+            v.karma = int(_clamp(v.karma - 25, -100, 100))
+            v.wanted_level = min(3, max(1, v.wanted_level + 1))
+            v.status = "perseguido"
+
+            for other in self._living_beings():
+                if other.id == target.id or other.role == "Guardia":
+                    continue
+                if math.hypot(other.x - target.x, other.y - target.y) < 220.0:
+                    other.needs.mood = round(_clamp(other.needs.mood - 15.0), 1)
+                    other.speech = "¡Guardias! ¡El extranjero está atacando!"
+                    other.speech_ttl = 5.5
+                    other.target_x = round(_clamp(other.x + (other.x - v.x) * 1.4, 40.0, self.world_width - 40.0), 1)
+                    other.target_y = round(_clamp(other.y + (other.y - v.y) * 1.4, 40.0, self.world_height - 40.0), 1)
+                    self._add_memory(other, f"Presenció cómo {v.name} atacó a {target.name} y pidió ayuda a la Guardia.", kind="event")
+
+            if target.needs.health <= 0.0:
+                v.karma = int(_clamp(v.karma - 35, -100, 100))
+                v.wanted_level = 3
+                self._handle_death(target, f"Asesinado por {v.name}")
+                msg = f"💀 Mataste a {target.name}. ¡Nivel de búsqueda MÁXIMO (⭐⭐⭐)! La Guardia te persigue."
+            else:
+                target.speech = "¡Auxilio! ¡Guardias del Ayuntamiento!"
+                target.speech_ttl = 6.0
+                self._add_memory(target, f"Fui atacado por el extranjero {v.name}.", kind="event")
+                self._add_feed(
+                    f"⚔️ ¡ALERTA! {v.name} atacó a {target.name} (salud {target.needs.health:.0f}%). ¡La Guardia sale a buscarlo!",
+                    kind="event",
+                    being_id=target.id,
+                )
+                msg = f"⚔️ Lastimaste a {target.name} (Salud: {target.needs.health:.0f}%). ¡La Guardia te persigue ({'⭐' * v.wanted_level})!"
+
+            return {"ok": True, "message": msg, "target": target.model_dump(), "visitor": v.model_dump()}
+
+        return {"ok": False, "message": "Acción no reconocida.", "visitor": v.model_dump()}
 
     def save_state(self, path: Optional[Path] = None, silent: bool = False) -> str:
         target = path or DEFAULT_STATE_FILE
