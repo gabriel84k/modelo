@@ -35,6 +35,7 @@ from .models import (
     FeedItem,
     HAIR_COLORS,
     Invention,
+    MAX_LIVING_BEINGS,
     MemoryItem,
     NAME_POOL,
     Needs,
@@ -687,6 +688,8 @@ class WorldSimulation:
         )
 
     def spawn_being(self, req: CreateBeingRequest) -> Being:
+        if len(self._living_beings()) >= MAX_LIVING_BEINGS:
+            raise ValueError(f"Se alcanzó el máximo de {MAX_LIVING_BEINGS} habitantes vivos.")
         existing_names = {b.name.lower() for b in self.beings.values()}
         name = (req.name or "").strip()
         if not name:
@@ -3246,6 +3249,62 @@ class WorldSimulation:
             ai_config=self.ai.get_public_config(),
             civilization=self.civilization,
         )
+
+    def get_ws_signature(self) -> tuple:
+        """Firma ligera para detectar cambios estructurales y evitar mandar el estado completo en cada tick."""
+        civ = self.civilization
+        return (
+            len(self.beings),
+            self.world_width,
+            self.world_height,
+            len(self.zones),
+            self.feed[0].id if self.feed else "",
+            civ.era,
+            civ.season,
+            civ.theme_name,
+            len(civ.buildings),
+            sum(1 for b in civ.buildings if b.completed),
+            len(civ.inventions),
+            len(civ.plugins),
+            len(civ.code_proposals),
+            len(civ.library_books),
+            len(civ.votes),
+            len(civ.deceased),
+            sum(len(b.chat_history) for b in self.beings.values()),
+        )
+
+    def get_delta_snapshot(self) -> Dict[str, Any]:
+        """Paquete liviano (~10x menor) para ticks intermedios de /ws: posiciones, acciones y fauna."""
+        return {
+            "type": "delta",
+            "day": self.day,
+            "hour": round(self.hour, 2),
+            "time_str": self.format_time(),
+            "weather": self.weather,
+            "paused": self.paused,
+            "speed": self.speed,
+            "beings": [
+                {
+                    "id": b.id,
+                    "x": b.x,
+                    "y": b.y,
+                    "target_x": b.target_x,
+                    "target_y": b.target_y,
+                    "zone": b.zone,
+                    "transport": b.transport,
+                    "speech": b.speech,
+                    "speech_ttl": b.speech_ttl,
+                    "ai_thinking": b.ai_thinking,
+                    "alive": b.alive,
+                    "is_sick": b.is_sick,
+                    "current_action": b.current_action,
+                    "action_label": b.action_label,
+                    "thought": b.thought,
+                }
+                for b in self.beings.values()
+            ],
+            "wildlife": [w.model_dump() for w in self.civilization.ecosystem.wildlife],
+        }
 
     def save_state(self, path: Optional[Path] = None, silent: bool = False) -> str:
         target = path or DEFAULT_STATE_FILE

@@ -85,11 +85,15 @@
           🔄 <span class="hide-sm">Reiniciar</span>
         </button>
 
-        <button id="btn-open-errors" class="btn btn-ghost" title="Bitácora de errores del sistema">
+        <button id="btn-auth-toggle" class="btn btn-ghost" title="Iniciar sesión como Administrador o modo Invitado">
+          🔒 <span id="auth-btn-label" class="hide-sm">Admin</span>
+        </button>
+
+        <button id="btn-open-errors" class="btn btn-ghost admin-only" title="Bitácora de errores del sistema">
           🪲 <span class="hide-sm">Errores</span> <span id="errors-badge" class="errors-badge">0</span>
         </button>
 
-        <button id="btn-open-ai" class="btn btn-ai" title="Configurar proveedor de IA">
+        <button id="btn-open-ai" class="btn btn-ai admin-only" title="Configurar proveedor de IA">
           <span id="ai-status-dot" class="status-dot fallback"></span>
           <span class="ai-btn-text">Configurar IA</span>
         </button>
@@ -703,6 +707,32 @@
           <div class="structure-occupants-title">👥 Habitantes en este lugar</div>
           <div id="structure-occupants" class="structure-occupants"></div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Login Administrador -->
+  <div id="modal-auth" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-auth-title">
+    <div class="modal-card" style="max-width:390px;">
+      <div class="modal-header">
+        <div>
+          <h3 id="modal-auth-title">🔐 Acceso de Administrador</h3>
+          <span class="modal-sub">Protege tus claves de IA y controles del mundo</span>
+        </div>
+        <button type="button" class="btn-icon modal-close" data-close="modal-auth" aria-label="Cerrar">✕</button>
+      </div>
+      <div class="modal-body">
+        <form id="auth-login-form" class="form-stack">
+          <div class="field">
+            <label for="auth-password-input">Contraseña de Administrador</label>
+            <input id="auth-password-input" type="password" placeholder="Ingresá tu contraseña..." maxlength="128" autocomplete="current-password" required />
+          </div>
+          <div id="auth-error-msg" class="test-result error hidden"></div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-ghost modal-close" data-close="modal-auth">Seguir como Invitado</button>
+            <button type="submit" id="btn-auth-submit" class="btn btn-primary">🔓 Entrar</button>
+          </div>
+        </form>
       </div>
     </div>
   </div>

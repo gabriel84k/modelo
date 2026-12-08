@@ -7,12 +7,21 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict
 
-from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .ai_client import AIClient
+from .auth import (
+    clear_admin_cookie,
+    create_session_token,
+    is_admin_request,
+    is_auth_enabled,
+    require_admin,
+    set_admin_cookie,
+    verify_password,
+)
 from .error_log import error_journal
 from .models import (
     AIConfigPublic,
@@ -24,6 +33,7 @@ from .models import (
     CreateBeingRequest,
     EvolveStyleRequest,
     ExpandWorldRequest,
+    LoginRequest,
     ProposalDecisionRequest,
     ResearchRequest,
     SimControlRequest,
@@ -70,16 +80,52 @@ app.add_middleware(
 
 
 # ------------------------------------------------------------------
-# WebSocket en tiempo real (~8 Hz)
+# Autenticación: Administrador vs. Invitados
+# ------------------------------------------------------------------
+@app.get("/api/auth/status")
+async def auth_status(request: Request) -> Dict[str, Any]:
+    return {
+        "auth_enabled": is_auth_enabled(),
+        "is_admin": is_admin_request(request),
+    }
+
+
+@app.post("/api/auth/login")
+async def auth_login(req: LoginRequest, response: Response) -> Dict[str, Any]:
+    if not verify_password(req.password):
+        raise HTTPException(status_code=401, detail="Contraseña de administrador incorrecta.")
+    token = create_session_token()
+    set_admin_cookie(response, token)
+    return {"ok": True, "is_admin": True, "auth_enabled": is_auth_enabled()}
+
+
+@app.post("/api/auth/logout")
+async def auth_logout(response: Response) -> Dict[str, Any]:
+    clear_admin_cookie(response)
+    return {"ok": True, "is_admin": not is_auth_enabled(), "auth_enabled": is_auth_enabled()}
+
+
+# ------------------------------------------------------------------
+# WebSocket optimizado (~3 Hz): estado completo al conectar/cambios + deltas livianos
 # ------------------------------------------------------------------
 @app.websocket("/ws")
 async def world_websocket(websocket: WebSocket) -> None:
     await websocket.accept()
+    last_sig = None
+    ticks_since_full = 0
     try:
         while True:
-            snapshot = simulation.get_snapshot()
-            await websocket.send_json(snapshot.model_dump())
-            await asyncio.sleep(0.125)
+            sig = simulation.get_ws_signature()
+            if last_sig is None or sig != last_sig or ticks_since_full >= 9:
+                payload = simulation.get_snapshot().model_dump()
+                payload["type"] = "full"
+                await websocket.send_json(payload)
+                last_sig = sig
+                ticks_since_full = 0
+            else:
+                await websocket.send_json(simulation.get_delta_snapshot())
+                ticks_since_full += 1
+            await asyncio.sleep(0.33)
     except WebSocketDisconnect:
         pass
     except Exception:
@@ -97,17 +143,20 @@ async def get_world() -> WorldSnapshot:
     return simulation.get_snapshot()
 
 
-@app.post("/api/sim/control", response_model=WorldSnapshot)
+@app.post("/api/sim/control", response_model=WorldSnapshot, dependencies=[Depends(require_admin)])
 async def sim_control(req: SimControlRequest) -> WorldSnapshot:
     return simulation.set_control(paused=req.paused, speed=req.speed)
 
 
-@app.post("/api/beings", response_model=Being)
+@app.post("/api/beings", response_model=Being, dependencies=[Depends(require_admin)])
 async def create_being(req: CreateBeingRequest) -> Being:
-    return simulation.spawn_being(req)
+    try:
+        return simulation.spawn_being(req)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
-@app.post("/api/beings/{being_id}/talk")
+@app.post("/api/beings/{being_id}/talk", dependencies=[Depends(require_admin)])
 async def talk_to_being(being_id: str, req: TalkRequest) -> Dict[str, Any]:
     try:
         result = await simulation.talk_to_being(being_id, req.message.strip())
@@ -121,7 +170,7 @@ async def talk_to_being(being_id: str, req: TalkRequest) -> Dict[str, Any]:
     }
 
 
-@app.post("/api/world/event")
+@app.post("/api/world/event", dependencies=[Depends(require_admin)])
 async def trigger_world_event(req: WorldEventRequest) -> Dict[str, Any]:
     event_item = simulation.trigger_event(req.event_type, req.description)
     return {
@@ -131,12 +180,12 @@ async def trigger_world_event(req: WorldEventRequest) -> Dict[str, Any]:
     }
 
 
-@app.post("/api/world/reset", response_model=WorldSnapshot)
+@app.post("/api/world/reset", response_model=WorldSnapshot, dependencies=[Depends(require_admin)])
 async def reset_world() -> WorldSnapshot:
     return simulation.reset_world()
 
 
-@app.post("/api/world/save")
+@app.post("/api/world/save", dependencies=[Depends(require_admin)])
 async def save_world() -> Dict[str, Any]:
     saved_path = simulation.save_state()
     return {
@@ -149,7 +198,7 @@ async def save_world() -> Dict[str, Any]:
 # ------------------------------------------------------------------
 # Endpoints de Investigación en Internet y "El Libro del Universo"
 # ------------------------------------------------------------------
-@app.post("/api/civilization/settings", response_model=CivilizationState)
+@app.post("/api/civilization/settings", response_model=CivilizationState, dependencies=[Depends(require_admin)])
 async def update_civilization_settings(req: CivSettingsRequest) -> CivilizationState:
     return simulation.update_civ_settings(
         web_research_enabled=req.web_research_enabled,
@@ -157,12 +206,12 @@ async def update_civilization_settings(req: CivSettingsRequest) -> CivilizationS
     )
 
 
-@app.post("/api/civilization/council")
+@app.post("/api/civilization/council", dependencies=[Depends(require_admin)])
 async def convene_council_now() -> Dict[str, Any]:
     return await simulation.convene_autonomous_council()
 
 
-@app.post("/api/civilization/vote")
+@app.post("/api/civilization/vote", dependencies=[Depends(require_admin)])
 async def hold_civilization_vote(req: VoteRequest = VoteRequest()) -> Dict[str, Any]:
     return await simulation.hold_faction_vote(topic=req.topic)
 
@@ -328,7 +377,7 @@ async def export_civilization_wisdom(format: str = "md"):
     )
 
 
-@app.post("/api/beings/{being_id}/research")
+@app.post("/api/beings/{being_id}/research", dependencies=[Depends(require_admin)])
 async def research_for_being(being_id: str, req: ResearchRequest = ResearchRequest()) -> Dict[str, Any]:
     try:
         return await simulation.trigger_being_research(being_id, req.topic)
@@ -336,7 +385,7 @@ async def research_for_being(being_id: str, req: ResearchRequest = ResearchReque
         raise HTTPException(status_code=404, detail=f"No se encontró el habitante '{being_id}'.")
 
 
-@app.post("/api/beings/{being_id}/inspect-code")
+@app.post("/api/beings/{being_id}/inspect-code", dependencies=[Depends(require_admin)])
 async def inspect_code_for_being(being_id: str) -> Dict[str, Any]:
     try:
         return await simulation.trigger_being_code_inspection(being_id)
@@ -344,7 +393,7 @@ async def inspect_code_for_being(being_id: str) -> Dict[str, Any]:
         raise HTTPException(status_code=404, detail=f"No se encontró el habitante '{being_id}'.")
 
 
-@app.post("/api/beings/{being_id}/write-book")
+@app.post("/api/beings/{being_id}/write-book", dependencies=[Depends(require_admin)])
 async def write_legacy_book_for_being(being_id: str) -> Dict[str, Any]:
     try:
         return await simulation.trigger_being_write_book(being_id)
@@ -352,7 +401,7 @@ async def write_legacy_book_for_being(being_id: str) -> Dict[str, Any]:
         raise HTTPException(status_code=404, detail=f"No se encontró el habitante '{being_id}'.")
 
 
-@app.post("/api/proposals/{proposal_id}/decision")
+@app.post("/api/proposals/{proposal_id}/decision", dependencies=[Depends(require_admin)])
 async def decide_proposal(proposal_id: str, req: ProposalDecisionRequest) -> Dict[str, Any]:
     try:
         return simulation.apply_or_reject_proposal(proposal_id, req.action)
@@ -360,22 +409,22 @@ async def decide_proposal(proposal_id: str, req: ProposalDecisionRequest) -> Dic
         raise HTTPException(status_code=404, detail=f"No se encontró la propuesta '{proposal_id}'.")
 
 
-@app.post("/api/world/expand")
+@app.post("/api/world/expand", dependencies=[Depends(require_admin)])
 async def expand_world_map(req: ExpandWorldRequest = ExpandWorldRequest()) -> Dict[str, Any]:
     return await simulation.expand_map_with_new_zone(being_id=req.being_id, custom_name=req.name)
 
 
-@app.post("/api/world/evolve-style")
+@app.post("/api/world/evolve-style", dependencies=[Depends(require_admin)])
 async def evolve_world_style(req: EvolveStyleRequest = EvolveStyleRequest()) -> Dict[str, Any]:
     return await simulation.evolve_world_style(being_id=req.being_id)
 
 
-@app.post("/api/world/reset-style")
+@app.post("/api/world/reset-style", dependencies=[Depends(require_admin)])
 async def reset_world_style() -> Dict[str, Any]:
     return simulation.reset_world_style()
 
 
-@app.post("/api/beings/{being_id}/create-plugin")
+@app.post("/api/beings/{being_id}/create-plugin", dependencies=[Depends(require_admin)])
 async def create_plugin_for_being(being_id: str) -> Dict[str, Any]:
     try:
         return await simulation.trigger_being_create_plugin(being_id)
@@ -383,7 +432,7 @@ async def create_plugin_for_being(being_id: str) -> Dict[str, Any]:
         raise HTTPException(status_code=404, detail=f"No se encontró el habitante '{being_id}'.")
 
 
-@app.post("/api/plugins/{plugin_id}/toggle")
+@app.post("/api/plugins/{plugin_id}/toggle", dependencies=[Depends(require_admin)])
 async def toggle_world_plugin(plugin_id: str, req: TogglePluginRequest) -> Dict[str, Any]:
     try:
         return simulation.toggle_plugin(plugin_id, req.enabled)
@@ -392,19 +441,19 @@ async def toggle_world_plugin(plugin_id: str, req: TogglePluginRequest) -> Dict[
 
 
 # ------------------------------------------------------------------
-# Endpoints REST de Configuración de IA (LM Studio / Ollama / Internet)
+# Endpoints REST de Configuración de IA (SOLO ADMINISTRADOR)
 # ------------------------------------------------------------------
-@app.get("/api/ai/config", response_model=AIConfigPublic)
+@app.get("/api/ai/config", response_model=AIConfigPublic, dependencies=[Depends(require_admin)])
 async def get_ai_config() -> AIConfigPublic:
     return ai_client.get_public_config()
 
 
-@app.post("/api/ai/config", response_model=AIConfigPublic)
+@app.post("/api/ai/config", response_model=AIConfigPublic, dependencies=[Depends(require_admin)])
 async def update_ai_config(req: AIConfigUpdate) -> AIConfigPublic:
     return ai_client.update_config(req)
 
 
-@app.post("/api/ai/test")
+@app.post("/api/ai/test", dependencies=[Depends(require_admin)])
 async def test_ai_connection(req: AITestRequest) -> Dict[str, Any]:
     return await ai_client.test_connection(
         base_url=req.base_url,
@@ -425,13 +474,13 @@ async def global_exception_handler(request: Request, exc: Exception):
 
 
 class ClientErrorReport(BaseModel):
-    source: str = "frontend"
-    message: str
-    details: str = ""
-    level: str = "error"
+    source: str = Field(default="frontend", max_length=40)
+    message: str = Field(..., min_length=1, max_length=300)
+    details: str = Field(default="", max_length=1500)
+    level: str = Field(default="error", max_length=16)
 
 
-@app.get("/api/errors")
+@app.get("/api/errors", dependencies=[Depends(require_admin)])
 async def list_errors(only_unresolved: bool = False) -> Dict[str, Any]:
     return error_journal.list_entries(only_unresolved=only_unresolved)
 
@@ -447,7 +496,7 @@ async def report_client_error(req: ClientErrorReport) -> Dict[str, Any]:
     return {"ok": True, "entry": entry}
 
 
-@app.post("/api/errors/{error_id}/resolve")
+@app.post("/api/errors/{error_id}/resolve", dependencies=[Depends(require_admin)])
 async def resolve_error(error_id: str) -> Dict[str, Any]:
     entry = error_journal.resolve(error_id, resolved=True)
     if not entry:
@@ -455,7 +504,7 @@ async def resolve_error(error_id: str) -> Dict[str, Any]:
     return {"ok": True, "entry": entry}
 
 
-@app.post("/api/errors/clear")
+@app.post("/api/errors/clear", dependencies=[Depends(require_admin)])
 async def clear_errors(only_resolved: bool = False) -> Dict[str, Any]:
     removed = error_journal.clear(only_resolved=only_resolved)
     return {"ok": True, "removed": removed}

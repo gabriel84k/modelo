@@ -440,43 +440,46 @@ class AIConfigPublic(BaseModel):
     active_model: str = ""
 
 
+MAX_LIVING_BEINGS = 40
+
+
 class AIConfigUpdate(BaseModel):
-    provider: str
-    base_url: str = ""
-    api_key: Optional[str] = None
-    model: str = ""
-    backup_base_url: Optional[str] = None
-    backup_api_key: Optional[str] = None
-    backup_model: Optional[str] = None
+    provider: str = Field(..., max_length=32)
+    base_url: str = Field(default="", max_length=200)
+    api_key: Optional[str] = Field(default=None, max_length=256)
+    model: str = Field(default="", max_length=120)
+    backup_base_url: Optional[str] = Field(default=None, max_length=200)
+    backup_api_key: Optional[str] = Field(default=None, max_length=256)
+    backup_model: Optional[str] = Field(default=None, max_length=120)
 
 
 class AITestRequest(BaseModel):
-    base_url: Optional[str] = None
-    api_key: Optional[str] = None
-    model: Optional[str] = None
+    base_url: Optional[str] = Field(default=None, max_length=200)
+    api_key: Optional[str] = Field(default=None, max_length=256)
+    model: Optional[str] = Field(default=None, max_length=120)
 
 
 class CreateBeingRequest(BaseModel):
-    name: Optional[str] = None
-    origin: Optional[str] = None
-    birthplace: Optional[str] = None
-    personality: Optional[str] = None
-    ambition: Optional[str] = None
-    starting_story: Optional[str] = None
+    name: Optional[str] = Field(default=None, max_length=40)
+    origin: Optional[str] = Field(default=None, max_length=120)
+    birthplace: Optional[str] = Field(default=None, max_length=60)
+    personality: Optional[str] = Field(default=None, max_length=120)
+    ambition: Optional[str] = Field(default=None, max_length=140)
+    starting_story: Optional[str] = Field(default=None, max_length=280)
 
 
 class TalkRequest(BaseModel):
-    message: str = Field(..., min_length=1, max_length=600)
+    message: str = Field(..., min_length=1, max_length=400)
 
 
 class WorldEventRequest(BaseModel):
-    event_type: str  # "rain"|"sunny"|"festival"|"storm"|"abundance"|"custom"
-    description: Optional[str] = None
+    event_type: str = Field(..., max_length=32)  # "rain"|"sunny"|"festival"|"storm"|"abundance"|"custom"
+    description: Optional[str] = Field(default=None, max_length=200)
 
 
 class SimControlRequest(BaseModel):
     paused: Optional[bool] = None
-    speed: Optional[float] = None
+    speed: Optional[float] = Field(default=None, ge=0.25, le=4.0)
 
 
 class CivSettingsRequest(BaseModel):
@@ -485,16 +488,16 @@ class CivSettingsRequest(BaseModel):
 
 
 class ResearchRequest(BaseModel):
-    topic: Optional[str] = None
+    topic: Optional[str] = Field(default=None, max_length=120)
 
 
 class ProposalDecisionRequest(BaseModel):
-    action: str  # "approve" | "apply" | "reject"
+    action: str = Field(..., max_length=20)  # "approve" | "apply" | "reject"
 
 
 class ExpandWorldRequest(BaseModel):
-    being_id: Optional[str] = None
-    name: Optional[str] = None
+    being_id: Optional[str] = Field(default=None, max_length=32)
+    name: Optional[str] = Field(default=None, max_length=60)
 
 
 class TogglePluginRequest(BaseModel):
@@ -502,11 +505,15 @@ class TogglePluginRequest(BaseModel):
 
 
 class VoteRequest(BaseModel):
-    topic: Optional[str] = None
+    topic: Optional[str] = Field(default=None, max_length=160)
 
 
 class EvolveStyleRequest(BaseModel):
-    being_id: Optional[str] = None
+    being_id: Optional[str] = Field(default=None, max_length=32)
+
+
+class LoginRequest(BaseModel):
+    password: str = Field(..., min_length=1, max_length=128)
 
 
 FRONTIER_ZONE_POOL: List[Dict[str, str]] = [

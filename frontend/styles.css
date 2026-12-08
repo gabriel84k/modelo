@@ -2522,3 +2522,21 @@ body.map-expanded .stage-column {
 .occupant-chip:hover {
   background: rgba(56, 189, 248, 0.28);
 }
+
+/* === Modo Invitado (solo lectura, protege claves de IA y acciones de Admin) === */
+body.guest-mode .admin-only,
+body.guest-mode #btn-open-spawn,
+body.guest-mode #btn-events-menu,
+body.guest-mode #btn-save,
+body.guest-mode #btn-reset,
+body.guest-mode #btn-expand-map,
+body.guest-mode #btn-play-pause,
+body.guest-mode .speed-group,
+body.guest-mode #inspector-special-actions,
+body.guest-mode #chat-form,
+body.guest-mode #btn-evolve-style,
+body.guest-mode #btn-reset-style,
+body.guest-mode #btn-call-vote,
+body.guest-mode #btn-call-council {
+  display: none !important;
+}

@@ -264,6 +264,7 @@ function showToast(message, type = "info") {
 
 async function apiJson(url, options = {}) {
   const res = await fetch(url, {
+    credentials: "same-origin",
     headers: { "Content-Type": "application/json", ...(options.headers || {}) },
     ...options,
   });
@@ -274,6 +275,9 @@ async function apiJson(url, options = {}) {
       detail = data.detail || data.message || detail;
     } catch {
       // ignore
+    }
+    if (res.status === 403) {
+      openModal($("modal-auth"));
     }
     throw new Error(detail);
   }
@@ -374,6 +378,34 @@ async function fetchInitialWorld() {
 
 function applySnapshot(snap) {
   if (!snap) return;
+
+  // Soporte de paquetes delta livianos de /ws (~3 Hz)
+  if (snap.type === "delta" && state.snapshot) {
+    const cur = state.snapshot;
+    cur.day = snap.day ?? cur.day;
+    cur.hour = snap.hour ?? cur.hour;
+    cur.time_str = snap.time_str ?? cur.time_str;
+    cur.weather = snap.weather ?? cur.weather;
+    cur.paused = snap.paused ?? cur.paused;
+    cur.speed = snap.speed ?? cur.speed;
+
+    if (Array.isArray(snap.beings) && Array.isArray(cur.beings)) {
+      const byId = new Map(snap.beings.map((b) => [b.id, b]));
+      for (const b of cur.beings) {
+        const d = byId.get(b.id);
+        if (d) Object.assign(b, d);
+      }
+    }
+    if (Array.isArray(snap.wildlife) && cur.civilization?.ecosystem) {
+      cur.civilization.ecosystem.wildlife = snap.wildlife;
+    }
+    renderer.setSnapshot(cur);
+    els.worldDay.textContent = `Día ${cur.day ?? 1}`;
+    els.worldTime.textContent = cur.time_str || "08:00";
+    els.worldWeather.textContent = formatWeather(cur.weather);
+    return;
+  }
+
   state.snapshot = snap;
   renderer.setSnapshot(snap);
 
@@ -2550,6 +2582,85 @@ els.aiConfigForm.addEventListener("submit", async (e) => {
   }
 });
 
+// --- Admin / Guest Authentication ---
+const authState = { auth_enabled: false, is_admin: true };
+
+function applyAuthUi() {
+  const isGuest = authState.auth_enabled && !authState.is_admin;
+  document.body.classList.toggle("guest-mode", isGuest);
+  const btn = $("btn-auth-toggle");
+  const lbl = $("auth-btn-label");
+  if (btn) {
+    btn.classList.toggle("hidden", !authState.auth_enabled);
+    if (lbl) lbl.textContent = authState.is_admin ? "Admin (Salir)" : "Entrar Admin";
+    btn.title = authState.is_admin
+      ? "Sesión de Administrador activa (clic para cerrar sesión)"
+      : "Modo Invitado (solo lectura) — clic para iniciar sesión como Administrador";
+  }
+}
+
+async function refreshAuthStatus() {
+  try {
+    const st = await apiJson("/api/auth/status");
+    authState.auth_enabled = Boolean(st.auth_enabled);
+    authState.is_admin = Boolean(st.is_admin);
+    applyAuthUi();
+  } catch (_) {
+    // mantener estado por defecto
+  }
+}
+
+$("btn-auth-toggle")?.addEventListener("click", async () => {
+  if (!authState.auth_enabled) return;
+  if (authState.is_admin) {
+    try {
+      await apiJson("/api/auth/logout", { method: "POST", body: "{}" });
+      authState.is_admin = false;
+      applyAuthUi();
+      showToast("🔒 Sesión cerrada: ahora estás en modo Invitado.", "info");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  } else {
+    const errEl = $("auth-error-msg");
+    if (errEl) errEl.classList.add("hidden");
+    const inp = $("auth-password-input");
+    if (inp) inp.value = "";
+    openModal($("modal-auth"));
+    setTimeout(() => inp?.focus(), 60);
+  }
+});
+
+$("auth-login-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const inp = $("auth-password-input");
+  const errEl = $("auth-error-msg");
+  const btn = $("btn-auth-submit");
+  if (!inp?.value.trim()) return;
+  if (btn) btn.disabled = true;
+  if (errEl) errEl.classList.add("hidden");
+  try {
+    const res = await apiJson("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ password: inp.value.trim() }),
+    });
+    authState.is_admin = Boolean(res.is_admin);
+    authState.auth_enabled = Boolean(res.auth_enabled);
+    applyAuthUi();
+    closeModal($("modal-auth"));
+    inp.value = "";
+    showToast("🔓 Bienvenido Administrador: control completo activado.", "success");
+  } catch (err) {
+    if (errEl) {
+      errEl.textContent = err.message || "Contraseña incorrecta";
+      errEl.classList.remove("hidden");
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
 // --- Boot ---
+refreshAuthStatus();
 fetchInitialWorld();
 connectWebSocket();
