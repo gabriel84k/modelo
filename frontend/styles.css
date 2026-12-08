@@ -3423,3 +3423,21 @@ body.guest-mode a[href*="/api/civilization/export-wisdom"] {
   font-weight: 700;
   color: #ffedd5;
 }
+
+/* ===== 60 FPS WebGL Compositor Optimization: disable expensive backdrop-filter over 3D canvas ===== */
+#world-3d-overlay *,
+#world-3d-overlay *::before,
+#world-3d-overlay *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+#world-3d-overlay .fp-hud-top,
+#world-3d-overlay .fp-hud-left,
+#world-3d-overlay .fp-hud-right,
+#world-3d-overlay .fp-drawer,
+#world-3d-overlay .fp-help-card,
+#world-3d-overlay .fp-compass,
+#world-3d-overlay .fp-minimap-wrap,
+#world-3d-overlay .hud-3d-pill {
+  background-color: rgba(11, 18, 32, 0.86);
+}

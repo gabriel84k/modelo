@@ -325,10 +325,20 @@ let lastFrameTs = performance.now();
 function animate(now) {
   const dt = (now - lastFrameTs) / 1000;
   lastFrameTs = now;
-  renderer.render(dt);
+  // Pause 2D canvas rendering completely while 3D WebGL is active (saves ~40-50% CPU/GPU!)
+  if (!world3dInstance?.active) {
+    renderer.render(dt);
+  }
   requestAnimationFrame(animate);
 }
 requestAnimationFrame(animate);
+
+// Silent background preload of 3D engine & Three.js so entering 3D is near-instant
+setTimeout(() => {
+  import("/static/world3d.js")
+    .then((mod) => mod.preloadThree?.())
+    .catch(() => {});
+}, 1200);
 
 const resizeObserver = new ResizeObserver(() => renderer.resize());
 resizeObserver.observe(els.canvasStage);
@@ -444,8 +454,11 @@ function applySnapshot(snap) {
       cur.daily_relic = snap.daily_relic;
     }
     update3DGameplayHud(cur);
+    if (world3dInstance?.active) {
+      world3dInstance.updateSnapshot(cur);
+      return;
+    }
     renderer.setSnapshot(cur);
-    world3dInstance?.updateSnapshot(cur);
     els.worldDay.textContent = `Día ${cur.day ?? 1}`;
     els.worldTime.textContent = cur.time_str || "08:00";
     els.worldWeather.textContent = formatWeather(cur.weather);
@@ -454,10 +467,13 @@ function applySnapshot(snap) {
 
   state.snapshot = snap;
   checkNewNewspaperEdition(snap);
-  renderer.setSnapshot(snap);
   if (snap.visitor) update3DHudFromVisitor(snap.visitor);
   update3DGameplayHud(snap);
-  world3dInstance?.updateSnapshot(snap);
+  if (world3dInstance?.active) {
+    world3dInstance.updateSnapshot(snap);
+    return;
+  }
+  renderer.setSnapshot(snap);
 
   // Top bar status
   els.worldDay.textContent = `Día ${snap.day ?? 1}`;
@@ -3317,7 +3333,7 @@ async function buildStructure3D(kind, text = "") {
   }
 }
 
-let quality3D = localStorage.getItem("vidaia_3d_quality") || "high";
+let quality3D = localStorage.getItem("vidaia_3d_quality") || "medium";
 const QUALITY_LABELS = { high: "⚡ Alta", medium: "⚡ Media", turbo: "⚡ Turbo" };
 
 function applyQuality3D(level) {
@@ -3577,6 +3593,9 @@ $("btn-exit-3d")?.addEventListener("click", async () => {
   world3dInstance = null;
   fpChatTarget = null;
   sendVisitorPresence(false);
+  if (state.snapshot) {
+    applySnapshot(state.snapshot);
+  }
 });
 
 $("btn-3d-quality")?.addEventListener("click", () => {

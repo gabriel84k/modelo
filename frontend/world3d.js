@@ -18,6 +18,10 @@ const WATER_Y = -0.25;
 
 let THREE = null;
 
+export async function preloadThree() {
+  return loadThree();
+}
+
 async function loadThree() {
   if (THREE) return THREE;
   let lastErr = null;
@@ -157,7 +161,7 @@ function makeGlowSprite(colorHex, size = 128) {
 
 function createTerrainDetailTextures() {
   // Neutral painterly albedo detail (multiplies with vertexColors) + bump/roughness map
-  const size = 256;
+  const size = 128;
   const colorCanvas = document.createElement("canvas");
   colorCanvas.width = size;
   colorCanvas.height = size;
@@ -174,10 +178,10 @@ function createTerrainDetailTextures() {
   bctx.fillRect(0, 0, size, size);
 
   const rand = makeSeededRand(202505);
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < 90; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const r = 8 + rand() * 24;
+    const r = 4 + rand() * 14;
     const bright = rand() > 0.5;
     cctx.fillStyle = bright ? "rgba(255,255,255,0.10)" : "rgba(95,90,78,0.10)";
     bctx.fillStyle = bright ? "rgba(210,210,210,0.16)" : "rgba(55,55,55,0.16)";
@@ -194,7 +198,7 @@ function createTerrainDetailTextures() {
     }
   }
 
-  for (let i = 0; i < 1400; i++) {
+  for (let i = 0; i < 420; i++) {
     const x = rand() * size;
     const y = rand() * size;
     const w = 1 + rand() * 2;
@@ -586,7 +590,7 @@ export class World3DMode {
     this._fpsFrames = 0;
     this._fpsLastAt = 0;
     this._fpsBadgeEl = null;
-    this._qualityLevel = "high";
+    this._qualityLevel = "medium";
     this._playerPetKind = "none";
     this._playerPetGroup = null;
     this._relicMesh = null;
@@ -628,12 +632,14 @@ export class World3DMode {
     // Initialize smooth eye height cleanly to terrain
     this._smoothEyeY = this.getWalkableHeight(this.px, this.py) + EYE_HEIGHT;
 
-    // Non-blocking optional .glb model override check
-    tryLoadOptionalGLBOverrides().then((loaded) => {
-      if (loaded && loaded.size > 0 && this.active) {
-        this.customModels = loaded;
-      }
-    });
+    // Opt-in only .glb override check (avoids 10+ 404 requests slowing down 3D entry)
+    if (window.ENABLE_GLB_MODELS === true) {
+      tryLoadOptionalGLBOverrides().then((loaded) => {
+        if (loaded && loaded.size > 0 && this.active) {
+          this.customModels = loaded;
+        }
+      });
+    }
 
     this.lastTime = performance.now();
     this._loop(this.lastTime);
@@ -1217,14 +1223,14 @@ export class World3DMode {
     this.scene.background = new THREE.Color(0x87cefa);
     this.scene.fog = new THREE.FogExp2(0x9bdaf9, 0.0036);
 
-    this.camera = new THREE.PerspectiveCamera(this._baseFov, w / h, 0.2, 540);
+    this.camera = new THREE.PerspectiveCamera(this._baseFov, w / h, 0.25, 340);
     this.scene.add(this.camera);
     this._initMountViewmodels();
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance", stencil: false });
     this.renderer.setSize(w, h);
     this.renderer.setPixelRatio(this._getTargetPixelRatio());
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1245,8 +1251,8 @@ export class World3DMode {
     this.sunLight = new THREE.DirectionalLight(0xfffbeb, 1.4);
     this.sunLight.position.set(150, 140, 100);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.width = 1024;
-    this.sunLight.shadow.mapSize.height = 1024;
+    this.sunLight.shadow.mapSize.width = 768;
+    this.sunLight.shadow.mapSize.height = 768;
     this.sunLight.shadow.camera.near = 10;
     this.sunLight.shadow.camera.far = 360;
     const d = 88;
@@ -2449,7 +2455,7 @@ export class World3DMode {
     const isAutumn = season.includes("oto");
     const padX = 120;
     const padZ = 120;
-    const geo = new THREE.PlaneGeometry(w3 + padX, h3 + padZ, 120, 80);
+    const geo = new THREE.PlaneGeometry(w3 + padX, h3 + padZ, 84, 56);
     geo.rotateX(-Math.PI / 2);
 
     const pos = geo.attributes.position;
@@ -2544,7 +2550,7 @@ export class World3DMode {
   }
 
   _buildWaterPlane(w3, h3, waterMat) {
-    const geo = new THREE.PlaneGeometry(w3 + 96, h3 + 96, 110, 74);
+    const geo = new THREE.PlaneGeometry(w3 + 96, h3 + 96, 48, 32);
     geo.rotateX(-Math.PI / 2);
 
     const pos = geo.attributes.position;
@@ -5159,9 +5165,9 @@ export class World3DMode {
     const targetEyeY = basePlayerY + EYE_HEIGHT + extraEye;
     this._smoothEyeY += (targetEyeY - this._smoothEyeY) * Math.min(1, dt * 12);
 
-    if (this.sunLight && this.snapshot) {
+    if (this.sunLight && this.snapshot && this.renderer.shadowMap.enabled) {
       const movedShadow = Math.hypot(player3X - this._lastShadowAnchorX, player3Z - this._lastShadowAnchorZ);
-      if (movedShadow > 8.0 || now - this._lastShadowUpdateAt > 450) {
+      if (movedShadow > 14.0 || now - this._lastShadowUpdateAt > 2500) {
         const snapX = Math.round(player3X / 4) * 4;
         const snapZ = Math.round(player3Z / 4) * 4;
         this.sunLight.position.set(snapX + this._sunDirX * 110, this._sunDirY * 130, snapZ - 55);
