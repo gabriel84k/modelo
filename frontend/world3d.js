@@ -485,8 +485,16 @@ export class World3DMode {
     // Player 1st-person state (in 2D world coordinates)
     this.px = 600;
     this.py = 445;
+    this.velX = 0;
+    this.velY = 0;
     this.yaw = Math.PI; // looking north toward plaza & town hall
     this.pitch = -0.05;
+    this._heightGrid = null;
+    this._heightGridW = 0;
+    this._heightGridH = 0;
+    this._lastShadowAnchorX = -9999;
+    this._lastShadowAnchorZ = -9999;
+    this._lastShadowUpdateAt = 0;
     this.keys = new Set();
     this.pointerLocked = false;
     this.touchMove = { x: 0, y: 0 };
@@ -808,9 +816,55 @@ export class World3DMode {
       },
       secLagoons,
     };
+    this._buildHeightGrid();
+  }
+
+  _buildHeightGrid() {
+    const m = this._terrainMeta;
+    if (!m) return;
+    const cols = 161;
+    const rows = 109;
+    const grid = new Float32Array(cols * rows);
+    for (let r = 0; r < rows; r++) {
+      const wy2d = (r / (rows - 1)) * m.h2d;
+      const rowOff = r * cols;
+      for (let c = 0; c < cols; c++) {
+        const wx2d = (c / (cols - 1)) * m.w2d;
+        grid[rowOff + c] = this._computeTerrainHeightRaw(wx2d, wy2d);
+      }
+    }
+    this._heightGrid = grid;
+    this._heightGridW = cols;
+    this._heightGridH = rows;
   }
 
   getTerrainHeight(wx2d, wy2d) {
+    const m = this._terrainMeta;
+    const grid = this._heightGrid;
+    if (!m) return 0.4;
+    if (!grid) return this._computeTerrainHeightRaw(wx2d, wy2d);
+
+    // O(1) bilinear interpolation into precomputed Float32Array heightmap
+    const u = clamp(wx2d / m.w2d, 0, 1) * (this._heightGridW - 1);
+    const v = clamp(wy2d / m.h2d, 0, 1) * (this._heightGridH - 1);
+    const c0 = Math.floor(u);
+    const r0 = Math.floor(v);
+    const c1 = Math.min(this._heightGridW - 1, c0 + 1);
+    const r1 = Math.min(this._heightGridH - 1, r0 + 1);
+    const fx = u - c0;
+    const fy = v - r0;
+
+    const w = this._heightGridW;
+    const h00 = grid[r0 * w + c0];
+    const h10 = grid[r0 * w + c1];
+    const h01 = grid[r1 * w + c0];
+    const h11 = grid[r1 * w + c1];
+    const hx0 = h00 + (h10 - h00) * fx;
+    const hx1 = h01 + (h11 - h01) * fx;
+    return hx0 + (hx1 - hx0) * fy;
+  }
+
+  _computeTerrainHeightRaw(wx2d, wy2d) {
     const m = this._terrainMeta;
     if (!m) return 0.4;
 
@@ -983,6 +1037,8 @@ export class World3DMode {
     this.renderer.setPixelRatio(this._getTargetPixelRatio());
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.06;
     if (THREE.SRGBColorSpace) {
@@ -3392,13 +3448,14 @@ export class World3DMode {
   _loop(now) {
     if (!this.active) return;
     this.rafId = requestAnimationFrame((t) => this._loop(t));
-    const dt = Math.min(0.1, (now - this.lastTime) / 1000);
+    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
     this.lastTime = now;
     this.elapsed += dt;
 
-    // 1. First-person movement
+    // 1. First-person movement with smooth velocity damping (eliminates walking stutter)
     const typing = document.activeElement?.tagName === "INPUT" || document.activeElement?.tagName === "TEXTAREA";
-    let moving = false;
+    let targetVx = 0;
+    let targetVy = 0;
     let sprint = 1.0;
     if (!this.jailed && !typing) {
       let forward = 0;
@@ -3411,19 +3468,25 @@ export class World3DMode {
       strafe += this.touchMove.x;
 
       if (forward !== 0 || strafe !== 0) {
-        moving = true;
         sprint = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") ? 1.8 : 1.0;
-        const speed2d = 120 * sprint;
+        const speed2d = 128 * sprint;
         const len = Math.hypot(forward, strafe);
         const nf = forward / len;
         const ns = strafe / len;
-        const dx = (-Math.sin(this.yaw) * nf + Math.cos(this.yaw) * ns) * speed2d * dt;
-        const dy = (-Math.cos(this.yaw) * nf - Math.sin(this.yaw) * ns) * speed2d * dt;
-        const maxW = this.snapshot?.world_width || 1200;
-        const maxH = this.snapshot?.world_height || 800;
-        this.px = clamp(this.px + dx, 30, maxW - 30);
-        this.py = clamp(this.py + dy, 30, maxH - 30);
+        targetVx = (-Math.sin(this.yaw) * nf + Math.cos(this.yaw) * ns) * speed2d;
+        targetVy = (-Math.cos(this.yaw) * nf - Math.sin(this.yaw) * ns) * speed2d;
       }
+    }
+    const accel = 1.0 - Math.exp(-14.0 * dt);
+    this.velX += (targetVx - this.velX) * accel;
+    this.velY += (targetVy - this.velY) * accel;
+    const speedMag = Math.hypot(this.velX, this.velY);
+    const moving = speedMag > 4.0;
+    if (speedMag > 0.2) {
+      const maxW = this.snapshot?.world_width || 1200;
+      const maxH = this.snapshot?.world_height || 800;
+      this.px = clamp(this.px + this.velX * dt, 30, maxW - 30);
+      this.py = clamp(this.py + this.velY * dt, 30, maxH - 30);
     }
 
     // Subtle Head-Bob
@@ -3554,9 +3617,18 @@ export class World3DMode {
     this._smoothEyeY += (targetEyeY - this._smoothEyeY) * Math.min(1, dt * 12);
 
     if (this.sunLight && this.snapshot) {
-      this.sunLight.position.set(player3X + this._sunDirX * 110, this._sunDirY * 130, player3Z - 55);
-      this.sunLight.target.position.set(player3X, this._smoothEyeY - EYE_HEIGHT, player3Z);
-      this.sunLight.target.updateMatrixWorld();
+      const movedShadow = Math.hypot(player3X - this._lastShadowAnchorX, player3Z - this._lastShadowAnchorZ);
+      if (movedShadow > 8.0 || now - this._lastShadowUpdateAt > 450) {
+        const snapX = Math.round(player3X / 4) * 4;
+        const snapZ = Math.round(player3Z / 4) * 4;
+        this.sunLight.position.set(snapX + this._sunDirX * 110, this._sunDirY * 130, snapZ - 55);
+        this.sunLight.target.position.set(snapX, 0, snapZ);
+        this.sunLight.target.updateMatrixWorld();
+        this.renderer.shadowMap.needsUpdate = true;
+        this._lastShadowAnchorX = snapX;
+        this._lastShadowAnchorZ = snapZ;
+        this._lastShadowUpdateAt = now;
+      }
     }
     if (this.skyDome) {
       this.skyDome.position.set(player3X, this._smoothEyeY, player3Z);
