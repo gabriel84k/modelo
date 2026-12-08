@@ -661,19 +661,26 @@ export class WorldRenderer {
       ctx.arc(z.x + 46, z.y + 4, 5, 0, Math.PI * 2);
       ctx.fill();
     } else if (type === "farm") {
-      // Botanical greenhouse + beds
-      ctx.fillStyle = "rgba(186, 230, 253, 0.72)";
-      roundRectPath(ctx, z.x - 50, z.y - 34, 100, 56, 10);
-      ctx.fill();
-      ctx.strokeStyle = "#0284c7";
-      ctx.lineWidth = 2;
+      // Surcos extensos de cultivos dorados/verdes + cerca de madera en cualquier zona agrícola del mapa
+      ctx.strokeStyle = "#8d5b34";
+      ctx.lineWidth = 2.5;
+      roundRectPath(ctx, left + 10, top + 12, z.w - 20, z.h - 24, 8);
       ctx.stroke();
-      ctx.fillStyle = "#22c55e";
-      for (let i = -32; i <= 32; i += 16) {
-        ctx.beginPath();
-        ctx.arc(z.x + i, z.y - 14, 5, 0, Math.PI * 2);
-        ctx.arc(z.x + i, z.y + 4, 5, 0, Math.PI * 2);
+
+      const rows = 4;
+      const rowH = (z.h - 42) / rows;
+      for (let r = 0; r < rows; r++) {
+        const ry = top + 22 + r * rowH;
+        ctx.fillStyle = "#7c5032";
+        roundRectPath(ctx, left + 20, ry, z.w - 40, Math.max(12, rowH - 6), 4);
         ctx.fill();
+        for (let cx = left + 28; cx < left + z.w - 28; cx += 16) {
+          const sway = Math.sin(this.time * 2.2 + cx * 0.1 + r) * 1.4;
+          ctx.fillStyle = (r + Math.floor(cx)) % 2 === 0 ? "#4ade80" : "#eab308";
+          ctx.beginPath();
+          ctx.arc(cx + sway, ry + Math.max(6, (rowH - 6) / 2), 4.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
     } else if (type === "nature") {
       // Frontier pond + wooden pier + pines
@@ -2231,83 +2238,128 @@ export class WorldRenderer {
     const isWinter = seasonKey === "winter";
     const bankColor = isWinter ? "#cbd5e1" : "#cbb38a";
     const waterColor = isWinter ? "#93c5fd" : "#2b8cbe";
-    const shimmerColor = isWinter ? "rgba(255, 255, 255, 0.55)" : "rgba(186, 230, 253, 0.45)";
+    const deepWater = isWinter ? "#60a5fa" : "#1d6fa5";
+    const shimmerColor = isWinter ? "rgba(255, 255, 255, 0.55)" : "rgba(186, 230, 253, 0.48)";
 
     ctx.save();
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
 
-    // Río serpenteante que atraviesa todo el ancho actual del mundo
-    const buildRiverPath = () => {
+    const strokeRiver = (buildPathFn, width) => {
+      buildPathFn();
+      ctx.strokeStyle = bankColor;
+      ctx.lineWidth = width + 12;
+      ctx.stroke();
+
+      buildPathFn();
+      ctx.strokeStyle = waterColor;
+      ctx.lineWidth = width;
+      ctx.stroke();
+
+      buildPathFn();
+      ctx.strokeStyle = shimmerColor;
+      ctx.lineWidth = 3.5;
+      ctx.setLineDash([18, 28]);
+      ctx.lineDashOffset = -(this.time * 24);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    };
+
+    // Río 1: Principal horizontal (oeste -> este)
+    strokeRiver(() => {
       ctx.beginPath();
-      const step = 45;
-      for (let rx = -20; rx <= this.worldWidth + 40; rx += step) {
+      for (let rx = -20; rx <= this.worldWidth + 40; rx += 45) {
         const ry = 485 + Math.sin(rx * 0.0045) * 42;
         if (rx === -20) ctx.moveTo(rx, ry);
         else ctx.lineTo(rx, ry);
       }
-    };
+    }, 30);
 
-    // Orilla de arena/piedra
-    buildRiverPath();
-    ctx.strokeStyle = bankColor;
-    ctx.lineWidth = 44;
-    ctx.stroke();
+    // Río 2: Afluente vertical Norte -> Sur (cruza el oeste/centro del mapa)
+    strokeRiver(() => {
+      ctx.beginPath();
+      for (let ry = -20; ry <= this.worldHeight + 40; ry += 45) {
+        const rx = 415 + Math.sin(ry * 0.006) * 38;
+        if (ry === -20) ctx.moveTo(rx, ry);
+        else ctx.lineTo(rx, ry);
+      }
+    }, 24);
 
-    // Cauce principal de agua
-    buildRiverPath();
-    ctx.strokeStyle = waterColor;
-    ctx.lineWidth = 32;
-    ctx.stroke();
+    // Río 3: Afluente oriental (serpentea en diagonal hacia la Gran Laguna)
+    strokeRiver(() => {
+      ctx.beginPath();
+      const startX = Math.max(790, this.worldWidth * 0.62);
+      for (let ry = -20; ry <= this.worldHeight - 80; ry += 45) {
+        const t = Math.max(0, ry / Math.max(1, this.worldHeight));
+        const rx = startX + t * (this.worldWidth - 190 - startX) + Math.sin(ry * 0.007) * 32;
+        if (ry === -20) ctx.moveTo(rx, ry);
+        else ctx.lineTo(rx, ry);
+      }
+    }, 22);
 
-    // Brillo animado de la corriente
-    buildRiverPath();
+    // Gran Laguna en la esquina sureste (escala con el mapa + pequeña isla verde)
+    const glx = this.worldWidth - 185;
+    const gly = this.worldHeight - 140;
+    const glRx = 155;
+    const glRy = 108;
+
+    ctx.fillStyle = bankColor;
+    ctx.beginPath();
+    ctx.ellipse(glx, gly, glRx + 12, glRy + 10, -0.12, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = waterColor;
+    ctx.beginPath();
+    ctx.ellipse(glx, gly, glRx, glRy, -0.12, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = deepWater;
+    ctx.beginPath();
+    ctx.ellipse(glx + 12, gly + 8, glRx * 0.62, glRy * 0.56, -0.12, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Pequeña isla natural dentro de la Gran Laguna
+    ctx.fillStyle = isWinter ? "#e2e8f0" : "#5da856";
+    ctx.beginPath();
+    ctx.ellipse(glx - 32, gly - 14, 28, 18, 0.2, 0, Math.PI * 2);
+    ctx.fill();
+    this._drawTree(ctx, glx - 34, gly - 18, 0.72, isWinter ? "#475569" : "#1b4332", isWinter ? "#cbd5e1" : "#2d6a4f");
+
+    // Reflejo animado en la Gran Laguna
+    const glPulse = Math.sin(this.time * 2.0) * 5;
     ctx.strokeStyle = shimmerColor;
-    ctx.lineWidth = 4;
-    ctx.setLineDash([18, 28]);
-    ctx.lineDashOffset = -(this.time * 26);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(glx + 18, gly + 14, 42 + glPulse, 22 + glPulse * 0.5, -0.12, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.setLineDash([]);
 
-    // Lagunas naturales (una al oeste + una extra cada ~950px cuando el mapa crece)
-    const lagoons = [{ x: 115, y: 425, rx: 58, ry: 34 }];
-    for (let lx = 1380; lx < this.worldWidth - 100; lx += 900) {
-      lagoons.push({ x: lx, y: 290 + ((lx * 37) % 280), rx: 68, ry: 40 });
+    // Lagunas secundarias naturales
+    const lagoons = [{ x: 115, y: 425, rx: 56, ry: 34 }];
+    for (let lx = 1380; lx < this.worldWidth - 360; lx += 900) {
+      lagoons.push({ x: lx, y: 240 + ((lx * 37) % 220), rx: 64, ry: 38 });
     }
     for (const lg of lagoons) {
       ctx.fillStyle = bankColor;
       ctx.beginPath();
       ctx.ellipse(lg.x, lg.y, lg.rx + 7, lg.ry + 6, 0, 0, Math.PI * 2);
       ctx.fill();
-
       ctx.fillStyle = waterColor;
       ctx.beginPath();
       ctx.ellipse(lg.x, lg.y, lg.rx, lg.ry, 0, 0, Math.PI * 2);
       ctx.fill();
-
-      const pulse = Math.sin(this.time * 2.2 + lg.x) * 3;
-      ctx.strokeStyle = shimmerColor;
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.ellipse(lg.x - 6, lg.y - 3, Math.max(8, lg.rx * 0.45 + pulse), Math.max(5, lg.ry * 0.35 + pulse * 0.5), 0, 0, Math.PI * 2);
-      ctx.stroke();
     }
 
-    // Puentes de madera en cruces clave sobre el río
-    const bridgeXs = [245, 600, 955];
-    for (let bx = 1320; bx < this.worldWidth - 80; bx += 420) {
-      bridgeXs.push(bx);
-    }
-    for (const bx of bridgeXs) {
-      const by = 485 + Math.sin(bx * 0.0045) * 42;
+    // Puentes de madera sobre el río horizontal y el río vertical
+    const drawBridge = (bx, by, vertical = false) => {
       ctx.save();
       ctx.translate(bx, by);
+      if (vertical) ctx.rotate(Math.PI / 2);
       ctx.fillStyle = "#78350f";
-      roundRectPath(ctx, -18, -24, 36, 48, 4);
+      roundRectPath(ctx, -18, -22, 36, 44, 4);
       ctx.fill();
       ctx.strokeStyle = "#d97706";
       ctx.lineWidth = 2;
-      for (let py = -18; py <= 18; py += 6) {
+      for (let py = -16; py <= 16; py += 6) {
         ctx.beginPath();
         ctx.moveTo(-15, py);
         ctx.lineTo(15, py);
@@ -2316,10 +2368,21 @@ export class WorldRenderer {
       ctx.strokeStyle = "#451a03";
       ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.moveTo(-18, -24); ctx.lineTo(-18, 24);
-      ctx.moveTo(18, -24); ctx.lineTo(18, 24);
+      ctx.moveTo(-18, -22); ctx.lineTo(-18, 22);
+      ctx.moveTo(18, -22); ctx.lineTo(18, 22);
       ctx.stroke();
       ctx.restore();
+    };
+
+    const bridgeXs = [245, 600, 955];
+    for (let bx = 1320; bx < this.worldWidth - 160; bx += 420) bridgeXs.push(bx);
+    for (const bx of bridgeXs) drawBridge(bx, 485 + Math.sin(bx * 0.0045) * 42, false);
+
+    // Puentes en el río vertical Norte-Sur
+    for (const by of [215, 395, 620]) {
+      if (by < this.worldHeight - 60) {
+        drawBridge(415 + Math.sin(by * 0.006) * 38, by, true);
+      }
     }
 
     ctx.restore();

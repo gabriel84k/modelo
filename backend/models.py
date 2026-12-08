@@ -565,6 +565,42 @@ FRONTIER_ZONE_POOL: List[Dict[str, str]] = [
         "color": "#c99b5b",
         "description": "Gradas abiertas al cielo para música, debates filosóficos y celebraciones.",
     },
+    {
+        "name": "Campos del Río",
+        "type": "farm",
+        "color": "#7f9c4e",
+        "description": "Extensas parcelas irrigadas por el río con trigo, maíz y huertas comunitarias.",
+    },
+    {
+        "name": "Comunidad del Valle",
+        "type": "rest",
+        "color": "#b5835a",
+        "description": "Nueva comunidad autónoma con cabañas familiares, plaza y huertos vecinos.",
+    },
+    {
+        "name": "Aldea de la Laguna",
+        "type": "social",
+        "color": "#4f8fa8",
+        "description": "Poblado costero junto a la gran laguna dedicado al comercio, pesca y encuentros.",
+    },
+    {
+        "name": "Huertos del Sur",
+        "type": "farm",
+        "color": "#6da34d",
+        "description": "Tierras fértiles del sur cultivadas por nuevas generaciones de agricultores.",
+    },
+    {
+        "name": "Colonia Agrícola",
+        "type": "farm",
+        "color": "#84a94c",
+        "description": "Granja colectiva con graneros, molinos y surcos dorados de cosecha.",
+    },
+    {
+        "name": "Barrio Artesanal",
+        "type": "rest",
+        "color": "#a8704c",
+        "description": "Comunidad próspera de constructores, herreros y familias jóvenes.",
+    },
 ]
 
 
