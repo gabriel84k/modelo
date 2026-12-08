@@ -2964,6 +2964,108 @@ function update3DGameplayHud(snap = state.snapshot, selfOverride = null) {
         .join("");
     }
   }
+
+  // Medal Showcase (4x2 grid)
+  const medalsGrid = $("fp-medals-grid");
+  const medalsCount = $("fp-medals-count");
+  if (medalsGrid) {
+    const unlockedSet = new Set(me?.achievements || []);
+    if (medalsCount) medalsCount.textContent = `${unlockedSet.size}/${ALL_MEDALS.length}`;
+    medalsGrid.innerHTML = ALL_MEDALS.map((m) => {
+      const has = unlockedSet.has(m.id);
+      return `<div class="fp-medal-slot${has ? " unlocked" : ""}" title="${escapeHtml(m.title)}${has ? " (Desbloqueada)" : " (Bloqueada)"}">${m.icon}</div>`;
+    }).join("");
+  }
+}
+
+// --- Phase 5: Achievements, Fishing Minigame & Fast Travel ---
+const ALL_MEDALS = [
+  { id: "explorer", icon: "🧭", title: "Explorador de Alba" },
+  { id: "gatherer", icon: "🌿", title: "Recolector Experto" },
+  { id: "angler", icon: "🐟", title: "Pescador Legendario" },
+  { id: "rider", icon: "🐎", title: "Jinete de Alba" },
+  { id: "architect", icon: "🏗️", title: "Arquitecto Viajero" },
+  { id: "racer", icon: "🏁", title: "Corredor de Alba" },
+  { id: "generous", icon: "🤝", title: "Corazón Generoso" },
+  { id: "chronicler", icon: "📸", title: "Cronista Visual" },
+];
+
+let achievementToastTimer = null;
+function showAchievementToasts(newAchievements) {
+  if (!Array.isArray(newAchievements) || !newAchievements.length) return;
+  const el = $("fp-achievement-toast");
+  const summary = newAchievements.map((a) => `${a.icon || "🏆"} ${a.title || a.id}`).join(" · ");
+  ambientAudio.playChime("mission");
+  if (el) {
+    el.textContent = `🏆 ¡Medalla desbloqueada! ${summary}`;
+    el.classList.remove("hidden");
+    if (achievementToastTimer) clearTimeout(achievementToastTimer);
+    achievementToastTimer = setTimeout(() => el.classList.add("hidden"), 3800);
+  } else {
+    showToast(`🏆 ¡Medalla desbloqueada! ${summary}`, "success");
+  }
+}
+
+const fishingState = {
+  active: false,
+  collectible: null,
+  cursor: 0.5,
+  dir: 1,
+  rafId: null,
+  lastTs: 0,
+};
+
+function stopFishingMinigame() {
+  fishingState.active = false;
+  fishingState.collectible = null;
+  if (fishingState.rafId) {
+    cancelAnimationFrame(fishingState.rafId);
+    fishingState.rafId = null;
+  }
+  $("fp-fishing-bar")?.classList.add("hidden");
+}
+
+function startFishingMinigame(col) {
+  if (fishingState.active) return;
+  fishingState.active = true;
+  fishingState.collectible = col;
+  fishingState.cursor = 0.08;
+  fishingState.dir = 1;
+  fishingState.lastTs = performance.now();
+  $("fp-fishing-bar")?.classList.remove("hidden");
+
+  const tick = (now) => {
+    if (!fishingState.active) return;
+    const dt = Math.min(0.05, (now - fishingState.lastTs) / 1000);
+    fishingState.lastTs = now;
+    fishingState.cursor += fishingState.dir * dt * 1.35;
+    if (fishingState.cursor >= 1.0) {
+      fishingState.cursor = 1.0;
+      fishingState.dir = -1;
+    } else if (fishingState.cursor <= 0.0) {
+      fishingState.cursor = 0.0;
+      fishingState.dir = 1;
+    }
+    const curEl = $("fp-fish-cursor");
+    if (curEl) curEl.style.left = `${(fishingState.cursor * 100).toFixed(1)}%`;
+    fishingState.rafId = requestAnimationFrame(tick);
+  };
+  fishingState.rafId = requestAnimationFrame(tick);
+}
+
+function resolveFishingMinigame() {
+  if (!fishingState.active) return;
+  const col = fishingState.collectible;
+  const pos = fishingState.cursor;
+  stopFishingMinigame();
+  if (!col) return;
+  if (pos >= 0.44 && pos <= 0.56) {
+    collectItem3D(col, "perfect");
+  } else if (pos >= 0.30 && pos <= 0.70) {
+    collectItem3D(col, "normal");
+  } else {
+    showToast("🐟 ¡Se escapó el pez! Probá de nuevo.", "info");
+  }
 }
 
 // --- Carrera de Alba (3D Time Trial) ---
@@ -3017,6 +3119,7 @@ function updateRaceHudAndCheck(px, py) {
             stopLocalRace();
             ambientAudio.playChime("mission");
             showToast(`🏆 ¡Carrera completada en ${finalSec}s!${pts}`, "success");
+            showAchievementToasts(res?.new_achievements);
             update3DGameplayHud(state.snapshot);
           } else {
             raceState.nextIndex = Number(res?.next_index ?? raceState.nextIndex + 1);
@@ -3024,6 +3127,7 @@ function updateRaceHudAndCheck(px, py) {
             const nextCp = raceState.checkpoints[raceState.nextIndex] || null;
             world3dInstance?.setRaceCheckpoint?.(nextCp);
             ambientAudio.playChime("collect");
+            showAchievementToasts(res?.new_achievements);
             showToast(`🏁 Checkpoint ${raceState.nextIndex}/${raceState.checkpoints.length} alcanzado`, "info");
           }
         })
@@ -3034,19 +3138,33 @@ function updateRaceHudAndCheck(px, py) {
   }
 }
 
-async function collectItem3D(col) {
+async function collectItem3D(col, bonusQuality = null) {
   if (!col?.id) return;
+  if (col.kind === "fish" && !bonusQuality) {
+    startFishingMinigame(col);
+    return;
+  }
   try {
     const res = await apiJson("/api/visitor/collect", {
       method: "POST",
-      body: JSON.stringify({ visitor_id: myVisitorId, collectible_id: col.id }),
+      body: JSON.stringify({
+        visitor_id: myVisitorId,
+        collectible_id: col.id,
+        bonus_quality: bonusQuality || "normal",
+      }),
     });
     if (res?.visitor) update3DGameplayHud(state.snapshot, res.visitor);
-    ambientAudio.playChime(res?.mission_completed ? "mission" : "collect");
-    showToast(res?.message || `✨ Recolectaste ${col.label || "un recurso"}`, "success");
+    if (res?.legendary_catch) {
+      ambientAudio.playChime("mission");
+      showToast("🐟 ¡PEZ LEGENDARIO DE ALBA! (+30 pts)", "success");
+    } else {
+      ambientAudio.playChime(res?.mission_completed ? "mission" : "collect");
+      showToast(res?.message || `✨ Recolectaste ${col.label || "un recurso"}`, "success");
+    }
     if (res?.mission_completed) {
       showToast(`🏆 ¡Misión completada! ${res.mission_completed}`, "success");
     }
+    showAchievementToasts(res?.new_achievements);
   } catch (err) {
     showToast(err.message, "error");
   }
@@ -3071,6 +3189,7 @@ async function toggleMount3D(targetMount) {
     const finalMount = res?.mount ?? nextMount;
     syncMountUiState(finalMount);
     if (res?.visitor) update3DGameplayHud(state.snapshot, res.visitor);
+    showAchievementToasts(res?.new_achievements);
     const msg =
       finalMount === "horse"
         ? "🐎 Montaste a caballo (1.9x velocidad)"
@@ -3101,6 +3220,7 @@ async function buildStructure3D(kind, text = "") {
     ambientAudio.playChime("build");
     $("fp-build-popover")?.classList.add("hidden");
     showToast(res?.message || "🏕️ ¡Estructura construida!", "success");
+    showAchievementToasts(res?.new_achievements);
   } catch (err) {
     showToast(err.message, "error");
   }
@@ -3187,6 +3307,7 @@ $("btn-exit-3d")?.addEventListener("click", async () => {
   $("fp-visitor-chat-box")?.classList.add("hidden");
   $("fp-build-popover")?.classList.add("hidden");
   stopLocalRace();
+  stopFishingMinigame();
   ambientAudio.setEnabled(false);
   const audioBtn = $("btn-3d-audio");
   if (audioBtn) audioBtn.textContent = "🔇 Ambiente";
@@ -3215,6 +3336,15 @@ $("btn-3d-photo")?.addEventListener("click", () => {
   a.click();
   a.remove();
   showToast(`📸 Postal guardada: alba_3d_dia_${day}.png`, "success");
+  apiJson("/api/visitor/achievement", {
+    method: "POST",
+    body: JSON.stringify({ visitor_id: myVisitorId, achievement_id: "chronicler" }),
+  })
+    .then((res) => {
+      if (res?.visitor) update3DGameplayHud(state.snapshot, res.visitor);
+      showAchievementToasts(res?.new_achievements);
+    })
+    .catch(() => {});
 });
 
 $("fp-profile-form")?.addEventListener("submit", async (e) => {
@@ -3283,6 +3413,7 @@ $("fp-plaza-note-form")?.addEventListener("submit", async (e) => {
     update3DGameplayHud(state.snapshot);
     ambientAudio.playChime("build");
     showToast("📌 Nota pegada en el Muro de la Plaza", "success");
+    showAchievementToasts(res?.new_achievements);
   } catch (err) {
     showToast(err.message, "error");
   }
@@ -3302,6 +3433,45 @@ $("btn-3d-audio")?.addEventListener("click", () => {
       Boolean(world3dInstance.isNearCampfire?.())
     );
   }
+});
+
+$("fp-btn-fish-pull")?.addEventListener("click", () => resolveFishingMinigame());
+
+window.addEventListener(
+  "keydown",
+  (e) => {
+    if (!fishingState.active) return;
+    if (e.code === "Space" || e.code === "KeyC") {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      resolveFishingMinigame();
+    } else if (e.code === "Escape") {
+      stopFishingMinigame();
+    }
+  },
+  true
+);
+
+document.querySelectorAll(".fp-fast-travel-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    if (!world3dInstance) return;
+    if (raceState.active) {
+      showToast("🏁 Terminá la carrera antes de viajar rápido", "info");
+      return;
+    }
+    const fx = Number(btn.dataset.fx || 0.5);
+    const fy = Number(btn.dataset.fy || 0.5);
+    const label = btn.dataset.label || "Destino";
+    const worldW = state.snapshot?.world_width || 1200;
+    const worldH = state.snapshot?.world_height || 800;
+    const tx = worldW * fx;
+    const ty = worldH * fy;
+    world3dInstance.teleportTo(tx, ty);
+    sendVisitorPresence(true, tx, ty);
+    ambientAudio.playChime("collect");
+    $("fp-missions-drawer")?.classList.add("hidden");
+    showToast(`🗺️ Viajaste a ${label}`, "success");
+  });
 });
 
 $("fp-btn-collect")?.addEventListener("click", () => collectItem3D(world3dInstance?.nearestCollectible));
@@ -3337,6 +3507,7 @@ $("fp-btn-donate")?.addEventListener("click", async () => {
     if (res?.visitor) update3DGameplayHud(state.snapshot, res.visitor);
     ambientAudio.playChime("donate");
     showToast(res?.message || "💝 ¡Gracias por donar a la aldea!", "success");
+    showAchievementToasts(res?.new_achievements);
   } catch (err) {
     showToast(err.message, "error");
   }

@@ -566,6 +566,8 @@ export class World3DMode {
     this._activeRaceCheckpoint = null;
     this._minimapCanvas = null;
     this._lastMinimapAt = 0;
+    this._atmoPoints = null;
+    this._atmoMat = null;
 
     // Dynamic world elements (animated each frame)
     this.waterShaderMats = [];
@@ -668,6 +670,14 @@ export class World3DMode {
     this._raceBeaconRing = null;
     this._activeRaceCheckpoint = null;
     this._minimapCanvas = null;
+    if (this._atmoPoints) {
+      this._atmoPoints.geometry?.dispose?.();
+      this._atmoPoints = null;
+    }
+    if (this._atmoMat) {
+      this._atmoMat.dispose();
+      this._atmoMat = null;
+    }
     this.staticSignature = "";
     this._terrainMeta = null;
     this._bridges = [];
@@ -1153,6 +1163,22 @@ export class World3DMode {
     return { x: this.px, y: this.py };
   }
 
+  teleportTo(worldX, worldY) {
+    const maxW = this.snapshot?.world_width || 1200;
+    const maxH = this.snapshot?.world_height || 800;
+    this.px = clamp(Number(worldX) || 600, 30, maxW - 30);
+    this.py = clamp(Number(worldY) || 445, 30, maxH - 30);
+    this.velX = 0;
+    this.velY = 0;
+    const extraEye = this.playerMount === "horse" ? 0.85 : 0;
+    this._smoothEyeY = this.getWalkableHeight(this.px, this.py) + EYE_HEIGHT + extraEye;
+    this._lastShadowAnchorX = -9999;
+    this._lastShadowAnchorZ = -9999;
+    if (this.camera) {
+      this.camera.position.set(this.px * WORLD_TO_3D, this._smoothEyeY, this.py * WORLD_TO_3D);
+    }
+  }
+
   setMinimapCanvas(canvas) {
     this._minimapCanvas = canvas || null;
   }
@@ -1490,6 +1516,88 @@ export class World3DMode {
     this.scene.add(beacon);
     this._raceBeacon = beacon;
     this._raceBeaconRing = beaconRing;
+
+    // GPU-Driven Atmospheric Particle System (240 vertices, 1 draw call, 0 CPU updates)
+    const pCount = 240;
+    const atmoPos = new Float32Array(pCount * 3);
+    const atmoPhase = new Float32Array(pCount);
+    const atmoSpeed = new Float32Array(pCount);
+    const pRand = makeSeededRand(55123);
+    for (let i = 0; i < pCount; i++) {
+      atmoPos[i * 3] = (pRand() - 0.5) * 72;
+      atmoPos[i * 3 + 1] = pRand() * 26;
+      atmoPos[i * 3 + 2] = (pRand() - 0.5) * 72;
+      atmoPhase[i] = pRand() * Math.PI * 2;
+      atmoSpeed[i] = 0.65 + pRand() * 0.85;
+    }
+    const atmoGeo = new THREE.BufferGeometry();
+    atmoGeo.setAttribute("position", new THREE.BufferAttribute(atmoPos, 3));
+    atmoGeo.setAttribute("aPhase", new THREE.BufferAttribute(atmoPhase, 1));
+    atmoGeo.setAttribute("aSpeed", new THREE.BufferAttribute(atmoSpeed, 1));
+    this._atmoMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uTime: { value: 0.0 },
+        uCenter: { value: new THREE.Vector3() },
+        uMode: { value: 0.0 },
+        uColor: { value: new THREE.Color(0xfef08a) },
+      },
+      vertexShader: `
+        attribute float aPhase;
+        attribute float aSpeed;
+        uniform float uTime;
+        uniform vec3 uCenter;
+        uniform float uMode;
+        varying float vAlpha;
+
+        void main() {
+          vec3 box = vec3(72.0, 26.0, 72.0);
+          vec3 halfBox = box * 0.5;
+          vec3 p = position;
+
+          if (uMode < 1.5) {
+            // Mode 1: Golden night fireflies (gentle floating)
+            p.x += sin(uTime * 0.65 * aSpeed + aPhase) * 2.4;
+            p.y += cos(uTime * 0.85 * aSpeed + aPhase * 1.3) * 1.1;
+            p.z += cos(uTime * 0.55 * aSpeed + aPhase * 0.7) * 2.4;
+            vAlpha = 0.45 + 0.55 * sin(uTime * 2.6 * aSpeed + aPhase);
+          } else if (uMode < 2.5) {
+            // Mode 2: Winter snow (soft drifting fall)
+            p.x += sin(uTime * 0.9 + aPhase) * 2.2;
+            p.y -= uTime * 2.4 * aSpeed;
+            p.z += cos(uTime * 0.7 + aPhase) * 1.8;
+            vAlpha = 0.82;
+          } else {
+            // Mode 3: Rain / golden meteor stardust (brisk diagonal fall)
+            p.x += uTime * 2.2 * aSpeed;
+            p.y -= uTime * 11.5 * aSpeed;
+            vAlpha = 0.72;
+          }
+
+          vec3 wrapped = mod(p - uCenter + halfBox, box) - halfBox + uCenter;
+          vec4 mvPos = modelViewMatrix * vec4(wrapped, 1.0);
+          float baseSize = (uMode < 1.5) ? 165.0 : (uMode < 2.5) ? 145.0 : 120.0;
+          gl_PointSize = clamp(baseSize / max(1.0, -mvPos.z), 2.0, 14.0);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColor;
+        varying float vAlpha;
+        void main() {
+          float d = length(gl_PointCoord - vec2(0.5));
+          if (d > 0.5) discard;
+          float glow = smoothstep(0.5, 0.08, d);
+          gl_FragColor = vec4(uColor, glow * vAlpha);
+        }
+      `,
+    });
+    this._atmoPoints = new THREE.Points(atmoGeo, this._atmoMat);
+    this._atmoPoints.frustumCulled = false;
+    this._atmoPoints.visible = false;
+    this.scene.add(this._atmoPoints);
 
     // 3D Moon
     this.moonMesh = new THREE.Group();
@@ -4512,6 +4620,33 @@ export class World3DMode {
     if (this._minimapCanvas && now - this._lastMinimapAt > 100) {
       this._lastMinimapAt = now;
       this.drawMinimap(this._minimapCanvas);
+    }
+
+    // 6f. GPU-Driven Atmospheric Particles (uniforms only, 0 CPU vertex updates)
+    if (this._atmoPoints && this._atmoMat && this.snapshot) {
+      const seasonStr = String(this.snapshot.civilization?.season || "").toLowerCase();
+      const weatherStr = String(this.snapshot.weather || "").toLowerCase();
+      const dayProgress = ((Number(this.snapshot.hour ?? 12) % 24) + 24) % 24 / 24;
+      let mode = 0.0;
+      if (seasonStr.includes("invierno")) {
+        mode = 2.0;
+        this._atmoMat.uniforms.uColor.value.setHex(0xe0f2fe);
+      } else if (this.activeEpicEvent === "meteor") {
+        mode = 3.0;
+        this._atmoMat.uniforms.uColor.value.setHex(0xfde047);
+      } else if (weatherStr.includes("lluv") || weatherStr.includes("torment") || weatherStr.includes("rain") || weatherStr.includes("storm")) {
+        mode = 3.0;
+        this._atmoMat.uniforms.uColor.value.setHex(0xbae6fd);
+      } else if (dayProgress > 0.72 || dayProgress < 0.22) {
+        mode = 1.0;
+        this._atmoMat.uniforms.uColor.value.setHex(0xfef08a);
+      }
+      this._atmoMat.uniforms.uMode.value = mode;
+      this._atmoPoints.visible = mode > 0.5;
+      if (mode > 0.5) {
+        this._atmoMat.uniforms.uTime.value = this.elapsed;
+        this._atmoMat.uniforms.uCenter.value.copy(this.camera.position);
+      }
     }
 
     // 7. Sync visitor coordinates + yaw to backend every 450ms

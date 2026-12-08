@@ -793,6 +793,9 @@
     <!-- HUD de Carrera Activa -->
     <div id="hud-3d-race" class="fp-race-pill hidden">🏁 1/4 · 0.0s</div>
 
+    <!-- Toast Dorado de Logro / Medalla Desbloqueada -->
+    <div id="fp-achievement-toast" class="fp-achievement-toast hidden"></div>
+
     <!-- Drawer compacto: Misiones, Ranking y Cosméticos 3D -->
     <div id="fp-missions-drawer" class="fp-missions-drawer hidden">
       <div class="fp-drawer-head">
@@ -805,6 +808,19 @@
           <input id="fp-profile-name" type="text" placeholder="Ej. Explorador..." maxlength="24" autocomplete="off" />
           <button type="submit" class="btn btn-primary btn-xs">Guardar</button>
         </form>
+      </div>
+      <div class="fp-drawer-section">
+        <div class="fp-drawer-title">🗺️ Viaje Rápido</div>
+        <div class="fp-fast-travel-grid">
+          <button type="button" class="btn btn-secondary btn-xs fp-fast-travel-btn" data-fx="0.50" data-fy="0.50" data-label="Plaza Central">🏛️ Plaza</button>
+          <button type="button" class="btn btn-secondary btn-xs fp-fast-travel-btn" data-fx="0.30" data-fy="0.25" data-label="Puente Norte">🌉 Puente</button>
+          <button type="button" class="btn btn-secondary btn-xs fp-fast-travel-btn" data-fx="0.72" data-fy="0.30" data-label="Bosque">🌲 Bosque</button>
+          <button type="button" class="btn btn-secondary btn-xs fp-fast-travel-btn" data-fx="0.80" data-fy="0.78" data-label="Gran Laguna">🏝️ Laguna</button>
+        </div>
+      </div>
+      <div class="fp-drawer-section">
+        <div class="fp-drawer-title">🏆 Medallas (<span id="fp-medals-count">0/8</span>)</div>
+        <div id="fp-medals-grid" class="fp-medals-grid"></div>
       </div>
       <div class="fp-drawer-section">
         <div class="fp-drawer-title">🏁 Carrera de Alba</div>
@@ -854,6 +870,17 @@
       <button type="button" id="fp-btn-collect" class="btn btn-accent btn-sm">
         ✨ <strong>[C]</strong> Recolectar <span id="fp-collect-label">Recurso</span>
       </button>
+    </div>
+
+    <!-- Minijuego de Pesca Interactiva 3D -->
+    <div id="fp-fishing-bar" class="fp-fishing-bar hidden">
+      <div class="fp-fish-title">🎣 ¡Picó! Presioná <strong>ESPACIO / C</strong> en la zona dorada</div>
+      <div class="fp-fish-track">
+        <div class="fp-fish-zone-green"></div>
+        <div class="fp-fish-zone-gold"></div>
+        <div id="fp-fish-cursor" class="fp-fish-cursor"></div>
+      </div>
+      <button type="button" id="fp-btn-fish-pull" class="btn btn-primary btn-xs">🎣 ¡Tirar!</button>
     </div>
 
     <!-- Prompt de Interacción Cara a Cara -->

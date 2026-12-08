@@ -104,6 +104,17 @@ ACTION_TO_ROLE: Dict[str, str] = {
     "govern": "Consejero",
 }
 
+ACHIEVEMENT_DEFS: Dict[str, Dict[str, str]] = {
+    "explorer": {"id": "explorer", "icon": "🧭", "title": "Primeros Pasos"},
+    "gatherer": {"id": "gatherer", "icon": "🌿", "title": "Recolector de Alba"},
+    "angler": {"id": "angler", "icon": "🐟", "title": "Pescador Maestro"},
+    "rider": {"id": "rider", "icon": "🐎", "title": "Jinete del Valle"},
+    "architect": {"id": "architect", "icon": "🏗️", "title": "Arquitecto Viajero"},
+    "racer": {"id": "racer", "icon": "🏁", "title": "Corredor Relámpago"},
+    "generous": {"id": "generous", "icon": "🤝", "title": "Corazón Generoso"},
+    "chronicler": {"id": "chronicler", "icon": "📸", "title": "Cronista Visual"},
+}
+
 
 def _clamp(val: float, lo: float = 0.0, hi: float = 100.0) -> float:
     return max(lo, min(hi, val))
@@ -3532,6 +3543,7 @@ class WorldSimulation:
             clean_name = (name or "").strip()[:28] or ("Admin" if is_admin else f"Viajero {self._visitor_seq}")
             color = "#f59e0b" if is_admin else palette[(self._visitor_seq - 1) % len(palette)]
             prof = self._get_or_create_visitor_profile(vid, clean_name)
+            self._unlock_achievement(prof, "explorer")
             existing = VisitorPresence(
                 id=vid,
                 name=clean_name,
@@ -3545,21 +3557,34 @@ class WorldSimulation:
                 cosmetic=str(prof["cosmetic"]),
                 mount=str(prof.get("mount", "none")),
                 inventory=dict(prof["inventory"]),
+                achievements=list(prof["achievements"]),
+                fish_caught=int(prof["fish_caught"]),
+                total_collected=int(prof["total_collected"]),
             )
             self.visitors[vid] = existing
+            if x is not None:
+                existing.x = round(_clamp(float(x), 30.0, self.world_width - 30.0), 1)
+            if y is not None:
+                existing.y = round(_clamp(float(y), 30.0, self.world_height - 30.0), 1)
         else:
             existing.is_admin = is_admin
             if is_admin:
                 existing.color = "#f59e0b"
+            prof = self._get_or_create_visitor_profile(vid, existing.name)
+            self._unlock_achievement(prof, "explorer")
             if name is not None and name.strip():
                 existing.name = name.strip()[:28]
-                prof = self._get_or_create_visitor_profile(vid, existing.name)
                 prof["name"] = existing.name
 
-        if x is not None:
-            existing.x = round(_clamp(float(x), 30.0, self.world_width - 30.0), 1)
-        if y is not None:
-            existing.y = round(_clamp(float(y), 30.0, self.world_height - 30.0), 1)
+            new_x = round(_clamp(float(x), 30.0, self.world_width - 30.0), 1) if x is not None else existing.x
+            new_y = round(_clamp(float(y), 30.0, self.world_height - 30.0), 1) if y is not None else existing.y
+            # Anti-cheat de teletransporte/fast-travel durante carrera activa
+            if vid in self._race_runs and math.hypot(new_x - existing.x, new_y - existing.y) > 260.0:
+                self._race_runs.pop(vid, None)
+            existing.x = new_x
+            existing.y = new_y
+            self._sync_profile_to_presence(vid)
+
         if yaw is not None:
             existing.yaw = round(float(yaw), 3)
 
@@ -3599,10 +3624,23 @@ class WorldSimulation:
                 "mount": "none",
                 "inventory": {"fish": 0, "herbs": 0, "wood": 0, "treasures": 0},
                 "mission_progress": {"herbs": 0, "fish": 0, "treasure": 0, "wood": 0, "donate": 0},
+                "achievements": [],
+                "fish_caught": 0,
+                "total_collected": 0,
                 "last_emote_at": 0.0,
             }
             self._visitor_profiles[visitor_id] = prof
         return prof
+
+    def _unlock_achievement(self, prof: Dict[str, Any], ach_id: str) -> List[Dict[str, str]]:
+        if ach_id not in ACHIEVEMENT_DEFS:
+            return []
+        achs = prof.setdefault("achievements", [])
+        if ach_id in achs:
+            return []
+        achs.append(ach_id)
+        self._sync_profile_to_presence(str(prof["visitor_id"]))
+        return [dict(ACHIEVEMENT_DEFS[ach_id])]
 
     def _sync_profile_to_presence(self, visitor_id: str) -> None:
         prof = self._visitor_profiles.get(visitor_id)
@@ -3613,6 +3651,9 @@ class WorldSimulation:
             vis.cosmetic = str(prof["cosmetic"])
             vis.mount = str(prof.get("mount", "none"))
             vis.inventory = dict(prof["inventory"])
+            vis.achievements = list(prof.get("achievements", []))
+            vis.fish_caught = int(prof.get("fish_caught", 0))
+            vis.total_collected = int(prof.get("total_collected", 0))
 
     def _ensure_collectibles_and_missions(self, force: bool = False) -> None:
         self._last_collectible_spawn_at = time.monotonic()
@@ -3755,7 +3796,12 @@ class WorldSimulation:
                 return {"id": m.id, "title": m.title, "reward_points": m.reward_points}
         return None
 
-    def visitor_collect(self, visitor_id: str, collectible_id: str) -> Dict[str, Any]:
+    def visitor_collect(
+        self,
+        visitor_id: str,
+        collectible_id: str,
+        bonus_quality: str = "normal",
+    ) -> Dict[str, Any]:
         col = self.collectibles.get(collectible_id)
         if not col:
             return {"ok": False, "message": "Ese recurso ya fue recogido por otro viajero."}
@@ -3770,9 +3816,27 @@ class WorldSimulation:
         prof = self._get_or_create_visitor_profile(visitor_id, vis.name if vis else "Viajero")
         inv_key = "treasures" if col.kind == "treasure" else col.kind
         prof["inventory"][inv_key] = int(prof["inventory"].get(inv_key, 0)) + 1
+        prof["total_collected"] = int(prof.get("total_collected", 0)) + 1
+
+        newly: List[Dict[str, str]] = []
+        legendary_catch = False
+        base_points = int(col.points)
+
+        if col.kind == "fish":
+            prof["fish_caught"] = int(prof.get("fish_caught", 0)) + 1
+            if (bonus_quality or "").strip().lower() == "perfect":
+                base_points = 30
+                legendary_catch = True
+                self._add_feed(f"🐟 ¡{prof['name']} pescó un Pez Legendario de Alba! (+30 pts)", kind="world")
+                newly.extend(self._unlock_achievement(prof, "angler"))
+            if prof["fish_caught"] >= 3:
+                newly.extend(self._unlock_achievement(prof, "angler"))
+
+        if prof["total_collected"] >= 5:
+            newly.extend(self._unlock_achievement(prof, "gatherer"))
 
         old_rank = str(prof["rank"])
-        prof["points"] = int(prof["points"]) + int(col.points)
+        prof["points"] = int(prof["points"]) + base_points
         prof["rank"] = self._rank_for_points(int(prof["points"]))
 
         completed_mission = self._advance_visitor_mission(prof, col.kind)
@@ -3793,7 +3857,9 @@ class WorldSimulation:
         return {
             "ok": True,
             "collected": col.model_dump(),
-            "points_gained": col.points + (completed_mission["reward_points"] if completed_mission else 0),
+            "points_gained": base_points + (completed_mission["reward_points"] if completed_mission else 0),
+            "legendary_catch": legendary_catch,
+            "new_achievements": newly,
             "mission_completed": completed_mission,
             "rank_up": rank_up,
             "points": prof["points"],
@@ -3849,6 +3915,7 @@ class WorldSimulation:
         prof["rank"] = self._rank_for_points(int(prof["points"]))
         completed_mission = self._advance_visitor_mission(prof, "donate")
         rank_up = str(prof["rank"]) if str(prof["rank"]) != old_rank else ""
+        newly = self._unlock_achievement(prof, "generous")
         self._sync_profile_to_presence(visitor_id)
 
         self._add_feed(f"🎁 {prof['name']} donó {clean_item} a {civ.name}: {effect_msg} (+20 pts).", kind="world")
@@ -3867,6 +3934,7 @@ class WorldSimulation:
             "rank": prof["rank"],
             "rank_up": rank_up,
             "mission_completed": completed_mission,
+            "new_achievements": newly,
             "inventory": dict(prof["inventory"]),
             "leaderboard": [e.model_dump() for e in self.get_leaderboard()],
         }
@@ -3931,10 +3999,12 @@ class WorldSimulation:
         vis = self.visitors.get(visitor_id)
         prof = self._get_or_create_visitor_profile(visitor_id, vis.name if vis else "Viajero")
         prof["mount"] = clean_m
+        newly = self._unlock_achievement(prof, "rider") if clean_m in ("horse", "boat") else []
         self._sync_profile_to_presence(visitor_id)
         return {
             "ok": True,
             "mount": clean_m,
+            "new_achievements": newly,
             "visitor": vis.model_dump() if vis else None,
         }
 
@@ -3996,6 +4066,7 @@ class WorldSimulation:
         prof["points"] = int(prof["points"]) + pts_gain
         prof["rank"] = self._rank_for_points(int(prof["points"]))
         rank_up = str(prof["rank"]) if str(prof["rank"]) != old_rank else ""
+        newly = self._unlock_achievement(prof, "architect")
         self._sync_profile_to_presence(visitor_id)
 
         label = labels[clean_k]
@@ -4009,6 +4080,7 @@ class WorldSimulation:
             "message": f"¡Construiste {label} (+{pts_gain} pts)!",
             "structure": struct.model_dump(),
             "visitor": vis.model_dump() if vis else None,
+            "new_achievements": newly,
             "points": prof["points"],
             "rank": prof["rank"],
             "inventory": dict(prof["inventory"]),
@@ -4089,6 +4161,7 @@ class WorldSimulation:
             prof = self._get_or_create_visitor_profile(vid, runner_name)
             prof["points"] = int(prof["points"]) + 35
             prof["rank"] = self._rank_for_points(int(prof["points"]))
+            newly = self._unlock_achievement(prof, "racer")
             self._sync_profile_to_presence(vid)
 
             new_rec = RaceRecord(visitor_id=vid, name=str(prof["name"]), seconds=elapsed, day=self.day)
@@ -4107,6 +4180,7 @@ class WorldSimulation:
                 "finished": True,
                 "seconds": elapsed,
                 "points_awarded": 35,
+                "new_achievements": newly,
                 "best_times": [r.model_dump() for r in self.race.best_times],
             }
 
@@ -4138,10 +4212,27 @@ class WorldSimulation:
             self.plaza_notes = self.plaza_notes[-12:]
 
         self._add_feed(f"📌 {clean_name} dejó una nota en la Plaza: «{clean_text}»", kind="info")
+        prof = self._get_or_create_visitor_profile(vid, clean_name)
+        newly = self._unlock_achievement(prof, "chronicler")
         return {
             "ok": True,
             "note": note.model_dump(),
+            "new_achievements": newly,
             "plaza_notes": [n.model_dump() for n in self.plaza_notes],
+        }
+
+    def unlock_client_achievement(self, visitor_id: str, achievement_id: str) -> Dict[str, Any]:
+        vid = (visitor_id or "").strip()[:64]
+        ach = (achievement_id or "").strip().lower()
+        if ach != "chronicler":
+            raise ValueError("Solo el logro 'chronicler' (Modo Foto) puede registrarse desde el cliente.")
+        vis = self.visitors.get(vid)
+        prof = self._get_or_create_visitor_profile(vid, vis.name if vis else "Viajero")
+        newly = self._unlock_achievement(prof, ach)
+        return {
+            "ok": True,
+            "new_achievements": newly,
+            "achievements": list(prof["achievements"]),
         }
 
     # ------------------------------------------------------------------

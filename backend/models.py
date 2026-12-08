@@ -661,6 +661,9 @@ class VisitorPresence(BaseModel):
     emote: str = ""
     emote_ttl: float = 0.0
     mount: str = "none"  # "none" | "horse" | "boat"
+    achievements: List[str] = Field(default_factory=list)
+    fish_caught: int = 0
+    total_collected: int = 0
 
 
 class VisitorPresenceRequest(BaseModel):
@@ -700,6 +703,12 @@ class LeaderboardEntry(BaseModel):
 class VisitorCollectRequest(BaseModel):
     visitor_id: str = Field(..., min_length=4, max_length=36)
     collectible_id: str = Field(..., min_length=1, max_length=32)
+    bonus_quality: str = Field("normal", max_length=16)
+
+
+class VisitorAchievementRequest(BaseModel):
+    visitor_id: str = Field(..., min_length=1, max_length=64)
+    achievement_id: str = Field(..., min_length=1, max_length=32)
 
 
 class VisitorDonateRequest(BaseModel):

@@ -39,6 +39,7 @@ from .models import (
     SimControlRequest,
     TalkRequest,
     TogglePluginRequest,
+    VisitorAchievementRequest,
     VisitorBuildRequest,
     VisitorCollectRequest,
     VisitorCosmeticRequest,
@@ -492,7 +493,7 @@ async def get_visitor_board() -> Dict[str, Any]:
 
 @app.post("/api/visitor/collect")
 async def collect_world_item(req: VisitorCollectRequest) -> Dict[str, Any]:
-    return simulation.visitor_collect(req.visitor_id, req.collectible_id)
+    return simulation.visitor_collect(req.visitor_id, req.collectible_id, req.bonus_quality)
 
 
 @app.post("/api/visitor/donate")
@@ -554,6 +555,14 @@ async def hit_race_checkpoint_endpoint(req: VisitorRaceCheckpointRequest) -> Dic
 async def add_plaza_note_endpoint(req: VisitorNoteRequest) -> Dict[str, Any]:
     try:
         return simulation.add_plaza_note(req.visitor_id, req.name, req.text)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/visitor/achievement")
+async def unlock_visitor_achievement_endpoint(req: VisitorAchievementRequest) -> Dict[str, Any]:
+    try:
+        return simulation.unlock_client_achievement(req.visitor_id, req.achievement_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
