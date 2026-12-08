@@ -146,15 +146,17 @@ export class AmbientAudioEngine {
       donate: [523.25, 659.25], // C5 -> E5
       build: [440.0, 554.37], // A4 -> C#5
       mission: [523.25, 659.25, 783.99, 1046.5], // C5 major arpeggio
+      fireworks: [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98], // Sparkling festive chord
     };
     const notes = presets[kind] || presets.collect;
     const now = this.ctx.currentTime;
+    const step = kind === "fireworks" ? 0.055 : 0.075;
 
     notes.forEach((freq, idx) => {
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
       osc.type = kind === "build" ? "triangle" : "sine";
-      const t0 = now + idx * 0.075;
+      const t0 = now + idx * step;
       osc.frequency.setValueAtTime(freq, t0);
       gain.gain.setValueAtTime(0.0001, t0);
       gain.gain.exponentialRampToValueAtTime(0.11, t0 + 0.015);

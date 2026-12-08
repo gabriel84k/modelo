@@ -28,6 +28,7 @@ from .models import (
     CivLaw,
     CivilizationState,
     CodeProposal,
+    CommunityGoal,
     CreateBeingRequest,
     DISCOVERY_MILESTONES,
     EcosystemState,
@@ -115,6 +116,12 @@ ACHIEVEMENT_DEFS: Dict[str, Dict[str, str]] = {
     "chronicler": {"id": "chronicler", "icon": "📸", "title": "Cronista Visual"},
 }
 
+COMMUNITY_GOAL_TEMPLATES: List[Dict[str, Any]] = [
+    {"title": "🔥 Gran Fogata de Alba", "kind": "wood", "target": 6},
+    {"title": "🍲 Banquete de la Cosecha", "kind": "food", "target": 6},
+    {"title": "🏛️ Renovación de la Plaza", "kind": "any", "target": 8},
+]
+
 
 def _clamp(val: float, lo: float = 0.0, hi: float = 100.0) -> float:
     return max(lo, min(hi, val))
@@ -163,6 +170,12 @@ class WorldSimulation:
         self.visitor_structures: List[VisitorStructure] = []
         self.race: RaceState = RaceState()
         self.plaza_notes: List[PlazaNote] = []
+        self.community_goal: CommunityGoal = CommunityGoal(
+            id="goal-1",
+            title=COMMUNITY_GOAL_TEMPLATES[0]["title"],
+            kind=COMMUNITY_GOAL_TEMPLATES[0]["kind"],
+            target=int(COMMUNITY_GOAL_TEMPLATES[0]["target"]),
+        )
         self._race_runs: Dict[str, Dict[str, Any]] = {}
         self._note_cooldowns: Dict[str, float] = {}
         self._last_collectible_spawn_at: float = 0.0
@@ -3365,6 +3378,7 @@ class WorldSimulation:
             visitor_structures=list(self.visitor_structures),
             race=self.race,
             plaza_notes=list(self.plaza_notes),
+            community_goal=self.community_goal,
         )
 
     def get_ws_signature(self) -> tuple:
@@ -3397,6 +3411,9 @@ class WorldSimulation:
             len(self.race.best_times),
             len(self.plaza_notes),
             self.plaza_notes[-1].id if self.plaza_notes else "",
+            self.community_goal.id,
+            self.community_goal.progress,
+            self.community_goal.completed_count,
         )
 
     def get_delta_snapshot(self) -> Dict[str, Any]:
@@ -3436,6 +3453,7 @@ class WorldSimulation:
             "active_epic_event": self.civilization.active_epic_event,
             "race": self.race.model_dump(),
             "plaza_notes": [n.model_dump() for n in self.plaza_notes],
+            "community_goal": self.community_goal.model_dump(),
         }
 
     # ------------------------------------------------------------------
@@ -3914,8 +3932,60 @@ class WorldSimulation:
         prof["points"] = int(prof["points"]) + 20
         prof["rank"] = self._rank_for_points(int(prof["points"]))
         completed_mission = self._advance_visitor_mission(prof, "donate")
-        rank_up = str(prof["rank"]) if str(prof["rank"]) != old_rank else ""
         newly = self._unlock_achievement(prof, "generous")
+
+        # Contribución a la Meta Comunitaria Cooperativa
+        cg = self.community_goal
+        contributes = (
+            (cg.kind == "wood" and clean_item == "wood")
+            or (cg.kind == "food" and clean_item in ("herbs", "fish"))
+            or (cg.kind == "any")
+        )
+        goal_completed = False
+        if contributes:
+            cg.progress += 1
+            donor_name = str(prof["name"])
+            if donor_name not in cg.contributors and len(cg.contributors) < 12:
+                cg.contributors.append(donor_name)
+
+            if cg.progress >= cg.target:
+                goal_completed = True
+                completed_title = cg.title
+                if cg.kind == "wood":
+                    civ.ecosystem.firewood = round(min(120.0, civ.ecosystem.firewood + 25.0), 2)
+                    for b in living:
+                        b.needs.mood = round(_clamp(b.needs.mood + 10.0), 1)
+                elif cg.kind == "food":
+                    civ.food = round(min(500.0, civ.food + 30.0), 2)
+                    for b in living:
+                        b.needs.energy = round(_clamp(b.needs.energy + 10.0), 1)
+                        b.needs.health = round(_clamp(b.needs.health + 10.0), 1)
+                else:
+                    civ.materials = round(min(500.0, civ.materials + 20.0), 2)
+                    civ.food = round(min(500.0, civ.food + 20.0), 2)
+                    for b in living:
+                        b.needs.mood = round(_clamp(b.needs.mood + 10.0), 1)
+
+                prof["points"] = int(prof["points"]) + 25
+                prof["rank"] = self._rank_for_points(int(prof["points"]))
+                self._add_feed(
+                    f"🎆 ¡META COMUNITARIA COMPLETADA! {completed_title} — ¡Fuegos artificiales sobre Alba! (+25 pts)",
+                    kind="world",
+                )
+                new_completed = cg.completed_count + 1
+                nxt = COMMUNITY_GOAL_TEMPLATES[new_completed % len(COMMUNITY_GOAL_TEMPLATES)]
+                self.community_goal = CommunityGoal(
+                    id=f"goal-{new_completed + 1}",
+                    title=str(nxt["title"]),
+                    kind=str(nxt["kind"]),
+                    target=int(nxt["target"]),
+                    progress=0,
+                    contributors=[],
+                    completed_count=new_completed,
+                    last_completed_at=time.time(),
+                )
+
+        rank_up = str(prof["rank"]) if str(prof["rank"]) != old_rank else ""
         self._sync_profile_to_presence(visitor_id)
 
         self._add_feed(f"🎁 {prof['name']} donó {clean_item} a {civ.name}: {effect_msg} (+20 pts).", kind="world")
@@ -3935,6 +4005,8 @@ class WorldSimulation:
             "rank_up": rank_up,
             "mission_completed": completed_mission,
             "new_achievements": newly,
+            "goal_completed": goal_completed,
+            "community_goal": self.community_goal.model_dump(),
             "inventory": dict(prof["inventory"]),
             "leaderboard": [e.model_dump() for e in self.get_leaderboard()],
         }
@@ -4483,6 +4555,7 @@ class WorldSimulation:
             "visitor_structures": [s.model_dump() for s in self.visitor_structures],
             "race": self.race.model_dump(),
             "plaza_notes": [n.model_dump() for n in self.plaza_notes],
+            "community_goal": self.community_goal.model_dump(),
         }
         target.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         if not silent:
@@ -4548,6 +4621,15 @@ class WorldSimulation:
             self.plaza_notes = [
                 PlazaNote.model_validate(n) for n in raw.get("plaza_notes", [])
             ][-12:]
+            if "community_goal" in raw and isinstance(raw["community_goal"], dict):
+                self.community_goal = CommunityGoal.model_validate(raw["community_goal"])
+            else:
+                self.community_goal = CommunityGoal(
+                    id="goal-1",
+                    title=COMMUNITY_GOAL_TEMPLATES[0]["title"],
+                    kind=COMMUNITY_GOAL_TEMPLATES[0]["kind"],
+                    target=int(COMMUNITY_GOAL_TEMPLATES[0]["target"]),
+                )
             if not self.beings:
                 return False
             self._add_feed("📂 Mundo restaurado desde el último guardado.", kind="world")

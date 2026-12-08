@@ -437,6 +437,9 @@ function applySnapshot(snap) {
     if (Array.isArray(snap.plaza_notes)) {
       cur.plaza_notes = snap.plaza_notes;
     }
+    if (snap.community_goal) {
+      cur.community_goal = snap.community_goal;
+    }
     update3DGameplayHud(cur);
     renderer.setSnapshot(cur);
     world3dInstance?.updateSnapshot(cur);
@@ -2875,7 +2878,39 @@ function getSelfVisitor(snap = state.snapshot) {
   return list.find((v) => v?.id === myVisitorId) || snap?.visitor || null;
 }
 
+let lastGoalCompletedCount = null;
+function triggerCommunityCelebration() {
+  world3dInstance?.triggerFireworks?.();
+  ambientAudio.playChime("fireworks");
+  showToast("🎆 ¡META COMUNITARIA COMPLETADA! ¡Fuegos artificiales sobre Alba!", "success");
+}
+
 function update3DGameplayHud(snap = state.snapshot, selfOverride = null) {
+  // Community Goal HUD Pill & Fireworks trigger on completion
+  const cg = snap?.community_goal;
+  if (cg) {
+    const prog = Number(cg.progress || 0);
+    const target = Math.max(1, Number(cg.target || 6));
+    const pct = Math.min(100, Math.round((prog / target) * 100));
+    const pill = $("hud-3d-goal");
+    const txt = $("hud-3d-goal-text");
+    const fill = $("hud-3d-goal-fill");
+    if (pill) pill.classList.remove("hidden");
+    if (txt) txt.textContent = `${cg.title || "🔥 Meta Comunitaria"} · ${prog}/${target}`;
+    if (fill) fill.style.width = `${pct}%`;
+
+    const dTxt = $("fp-drawer-goal-text");
+    const dCnt = $("fp-drawer-goal-count");
+    if (dTxt) dTxt.textContent = cg.title || "🔥 Meta Comunitaria";
+    if (dCnt) dCnt.textContent = `${prog}/${target}`;
+
+    const doneCount = Number(cg.completed_count || 0);
+    if (lastGoalCompletedCount !== null && doneCount > lastGoalCompletedCount && world3dInstance) {
+      triggerCommunityCelebration();
+    }
+    lastGoalCompletedCount = doneCount;
+  }
+
   const me = selfOverride || getSelfVisitor(snap);
   if (me) {
     const rankEl = $("fp-rank");
@@ -3117,7 +3152,8 @@ function updateRaceHudAndCheck(px, py) {
             const finalSec = Number(res.seconds ?? sec).toFixed(1);
             const pts = res.points_awarded ? ` (+${res.points_awarded} pts)` : "";
             stopLocalRace();
-            ambientAudio.playChime("mission");
+            world3dInstance?.triggerFireworks?.();
+            ambientAudio.playChime("fireworks");
             showToast(`🏆 ¡Carrera completada en ${finalSec}s!${pts}`, "success");
             showAchievementToasts(res?.new_achievements);
             update3DGameplayHud(state.snapshot);
@@ -3287,6 +3323,8 @@ $("btn-enter-3d")?.addEventListener("click", async () => {
     });
     await world3dInstance.start(state.snapshot);
     world3dInstance.setMinimapCanvas($("minimap-3d"));
+    world3dInstance.setCompassCanvas($("compass-3d"));
+    world3dInstance.setStaminaElements($("fp-stamina-bar"), $("fp-stamina-fill"));
     const nameInp = $("fp-profile-name");
     if (nameInp && myVisitorName) nameInp.value = myVisitorName;
     if (state.snapshot?.visitor) update3DHudFromVisitor(state.snapshot.visitor);
@@ -3504,9 +3542,17 @@ $("fp-btn-donate")?.addEventListener("click", async () => {
       method: "POST",
       body: JSON.stringify({ visitor_id: myVisitorId, item }),
     });
+    if (res?.community_goal && state.snapshot) {
+      state.snapshot.community_goal = res.community_goal;
+    }
     if (res?.visitor) update3DGameplayHud(state.snapshot, res.visitor);
-    ambientAudio.playChime("donate");
-    showToast(res?.message || "💝 ¡Gracias por donar a la aldea!", "success");
+    if (res?.goal_completed) {
+      lastGoalCompletedCount = Number(res.community_goal?.completed_count ?? (lastGoalCompletedCount || 0) + 1);
+      triggerCommunityCelebration();
+    } else {
+      ambientAudio.playChime("donate");
+      showToast(res?.message || "💝 ¡Gracias por donar a la aldea!", "success");
+    }
     showAchievementToasts(res?.new_achievements);
   } catch (err) {
     showToast(err.message, "error");

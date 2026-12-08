@@ -566,8 +566,19 @@ export class World3DMode {
     this._activeRaceCheckpoint = null;
     this._minimapCanvas = null;
     this._lastMinimapAt = 0;
+    this._compassCanvas = null;
+    this._lastCompassAt = 0;
+    this._stamina = 1.0;
+    this._sprinting = false;
+    this._baseFov = 70;
+    this._staminaBarEl = null;
+    this._staminaFillEl = null;
     this._atmoPoints = null;
     this._atmoMat = null;
+    this._fireworksPoints = null;
+    this._fireworksMat = null;
+    this._fireworkAge = -1;
+    this._fireworkQueue = [];
 
     // Dynamic world elements (animated each frame)
     this.waterShaderMats = [];
@@ -678,6 +689,19 @@ export class World3DMode {
       this._atmoMat.dispose();
       this._atmoMat = null;
     }
+    if (this._fireworksPoints) {
+      this._fireworksPoints.geometry?.dispose?.();
+      this._fireworksPoints = null;
+    }
+    if (this._fireworksMat) {
+      this._fireworksMat.dispose();
+      this._fireworksMat = null;
+    }
+    this._fireworkAge = -1;
+    this._fireworkQueue = [];
+    this._compassCanvas = null;
+    this._staminaBarEl = null;
+    this._staminaFillEl = null;
     this.staticSignature = "";
     this._terrainMeta = null;
     this._bridges = [];
@@ -1111,7 +1135,7 @@ export class World3DMode {
     this.scene.background = new THREE.Color(0x87cefa);
     this.scene.fog = new THREE.FogExp2(0x9bdaf9, 0.0036);
 
-    this.camera = new THREE.PerspectiveCamera(66, w / h, 0.2, 540);
+    this.camera = new THREE.PerspectiveCamera(this._baseFov, w / h, 0.2, 540);
     this.scene.add(this.camera);
     this._initMountViewmodels();
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
@@ -1181,6 +1205,109 @@ export class World3DMode {
 
   setMinimapCanvas(canvas) {
     this._minimapCanvas = canvas || null;
+  }
+
+  setCompassCanvas(canvas) {
+    this._compassCanvas = canvas || null;
+  }
+
+  setStaminaElements(barEl, fillEl) {
+    this._staminaBarEl = barEl || null;
+    this._staminaFillEl = fillEl || null;
+  }
+
+  getStamina() {
+    return this._stamina;
+  }
+
+  triggerFireworks() {
+    if (!this._fireworksPoints || !this._fireworksMat) return;
+    const w3 = (this.snapshot?.world_width || 1200) * WORLD_TO_3D;
+    const h3 = (this.snapshot?.world_height || 800) * WORLD_TO_3D;
+    const cx = w3 * 0.5;
+    const cz = h3 * 0.5;
+    const baseY = this.getTerrainHeight((w3 * 0.5) / WORLD_TO_3D, (h3 * 0.5) / WORLD_TO_3D);
+    // Queue 3 sequential festive bursts spaced 0.6s apart above Plaza Central
+    const now = this.elapsed;
+    this._fireworkQueue.push(
+      { startAt: now, x: cx, y: baseY + 2, z: cz },
+      { startAt: now + 0.6, x: cx - 10, y: baseY + 4, z: cz - 8 },
+      { startAt: now + 1.2, x: cx + 11, y: baseY + 3, z: cz + 7 }
+    );
+  }
+
+  drawCompass(canvas) {
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const w = canvas.width;
+    const h = canvas.height;
+    const midX = w * 0.5;
+    const heading = -this.yaw; // 0 = North, +PI/2 = East, PI = South, -PI/2 = West
+    const halfFov = Math.PI * 0.45; // ±81 deg visible
+
+    const normAngle = (a) => {
+      let r = a % (Math.PI * 2);
+      if (r > Math.PI) r -= Math.PI * 2;
+      if (r < -Math.PI) r += Math.PI * 2;
+      return r;
+    };
+
+    ctx.clearRect(0, 0, w, h);
+
+    // Cardinal & intercardinal markers
+    const dirs = [
+      ["N", 0, "#f87171"],
+      ["NE", Math.PI * 0.25, "#94a3b8"],
+      ["E", Math.PI * 0.5, "#e2e8f0"],
+      ["SE", Math.PI * 0.75, "#94a3b8"],
+      ["S", Math.PI, "#e2e8f0"],
+      ["SO", -Math.PI * 0.75, "#94a3b8"],
+      ["O", -Math.PI * 0.5, "#e2e8f0"],
+      ["NO", -Math.PI * 0.25, "#94a3b8"],
+    ];
+
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (let i = 0; i < dirs.length; i++) {
+      const [label, ang, col] = dirs[i];
+      const rel = normAngle(ang - heading);
+      if (Math.abs(rel) > halfFov) continue;
+      const x = midX + (rel / halfFov) * (midX - 10);
+      ctx.fillStyle = col;
+      ctx.font = label.length === 1 ? "bold 11px Inter, system-ui, sans-serif" : "600 9px Inter, system-ui, sans-serif";
+      ctx.fillText(label, x, 11);
+      ctx.fillStyle = "rgba(148,163,184,0.35)";
+      ctx.fillRect(x - 0.5, 19, 1, 5);
+    }
+
+    // Landmark pips (Plaza Central, Gran Laguna, Active Race Checkpoint)
+    const worldW = this.snapshot?.world_width || 1200;
+    const worldH = this.snapshot?.world_height || 800;
+    const drawPip = (wx, wy, icon, color) => {
+      const bearing = Math.atan2(wx - this.px, -(wy - this.py));
+      const rel = normAngle(bearing - heading);
+      if (Math.abs(rel) > halfFov) return;
+      const x = midX + (rel / halfFov) * (midX - 10);
+      ctx.fillStyle = color;
+      ctx.font = "11px sans-serif";
+      ctx.fillText(icon, x, 14);
+    };
+    drawPip(worldW * 0.5, worldH * 0.5, "🏛️", "#e2e8f0");
+    drawPip(worldW - 185, worldH - 140, "🏝️", "#38bdf8");
+    if (this._activeRaceCheckpoint && this._activeRaceCheckpoint.x != null) {
+      drawPip(this._activeRaceCheckpoint.x, this._activeRaceCheckpoint.y, "🏁", "#fde047");
+    }
+
+    // Center heading caret
+    ctx.fillStyle = "#38bdf8";
+    ctx.beginPath();
+    ctx.moveTo(midX, 2);
+    ctx.lineTo(midX - 4, 0);
+    ctx.lineTo(midX + 4, 0);
+    ctx.closePath();
+    ctx.fill();
   }
 
   setRaceCheckpoint(checkpointOrNull) {
@@ -1598,6 +1725,90 @@ export class World3DMode {
     this._atmoPoints.frustumCulled = false;
     this._atmoPoints.visible = false;
     this.scene.add(this._atmoPoints);
+
+    // Pre-allocated Reusable 3D GPU Fireworks Burst (120 particles, 0 per-frame allocations)
+    const fwCount = 120;
+    const fwPos = new Float32Array(fwCount * 3);
+    const fwVel = new Float32Array(fwCount * 3);
+    const fwCol = new Float32Array(fwCount * 3);
+    const fwPalette = [
+      [1.0, 0.88, 0.25], // Gold
+      [0.22, 0.82, 1.0], // Cyan
+      [1.0, 0.35, 0.72], // Magenta
+      [0.32, 0.95, 0.58], // Emerald
+      [1.0, 0.55, 0.22], // Coral
+    ];
+    const fRand = makeSeededRand(88421);
+    for (let i = 0; i < fwCount; i++) {
+      const theta = fRand() * Math.PI * 2;
+      const phi = Math.acos(2 * fRand() - 1);
+      const spd = 8.0 + fRand() * 14.0;
+      fwVel[i * 3] = Math.sin(phi) * Math.cos(theta) * spd;
+      fwVel[i * 3 + 1] = Math.cos(phi) * spd + 3.0;
+      fwVel[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * spd;
+      const c = fwPalette[i % fwPalette.length];
+      fwCol[i * 3] = c[0];
+      fwCol[i * 3 + 1] = c[1];
+      fwCol[i * 3 + 2] = c[2];
+    }
+    const fwGeo = new THREE.BufferGeometry();
+    fwGeo.setAttribute("position", new THREE.BufferAttribute(fwPos, 3));
+    fwGeo.setAttribute("aVel", new THREE.BufferAttribute(fwVel, 3));
+    fwGeo.setAttribute("aColor", new THREE.BufferAttribute(fwCol, 3));
+    this._fireworksMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uAge: { value: 0.0 },
+        uOrigin: { value: new THREE.Vector3(150, 2, 100) },
+      },
+      vertexShader: `
+        attribute vec3 aVel;
+        attribute vec3 aColor;
+        uniform float uAge;
+        uniform vec3 uOrigin;
+        varying vec3 vColor;
+        varying float vAlpha;
+
+        void main() {
+          vec3 p = uOrigin;
+          if (uAge < 0.45) {
+            // Rising rocket phase
+            float rt = uAge / 0.45;
+            p.y += rt * 26.0;
+            p += aVel * 0.03 * (1.0 - rt);
+            vColor = vec3(1.0, 0.92, 0.55);
+            vAlpha = 0.9;
+          } else {
+            // Radial explosion burst with gravity
+            float bt = uAge - 0.45;
+            p.y += 26.0;
+            p += aVel * bt * 0.78;
+            p.y -= 4.8 * bt * bt;
+            vColor = aColor;
+            vAlpha = clamp(1.0 - bt / 1.85, 0.0, 1.0);
+          }
+          vec4 mvPos = modelViewMatrix * vec4(p, 1.0);
+          gl_PointSize = clamp(240.0 / max(1.0, -mvPos.z), 3.0, 16.0);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vColor;
+        varying float vAlpha;
+        void main() {
+          float d = length(gl_PointCoord - vec2(0.5));
+          if (d > 0.5) discard;
+          float glow = smoothstep(0.5, 0.05, d);
+          gl_FragColor = vec4(vColor, glow * vAlpha);
+        }
+      `,
+    });
+    this._fireworksPoints = new THREE.Points(fwGeo, this._fireworksMat);
+    this._fireworksPoints.frustumCulled = false;
+    this._fireworksPoints.visible = false;
+    this.scene.add(this._fireworksPoints);
 
     // 3D Moon
     this.moonMesh = new THREE.Group();
@@ -4340,7 +4551,16 @@ export class World3DMode {
       strafe += this.touchMove.x;
 
       if (forward !== 0 || strafe !== 0) {
-        sprint = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") ? 1.8 : 1.0;
+        const wantsSprint = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
+        if (wantsSprint && this._stamina > 0.05) {
+          this._sprinting = true;
+          sprint = 1.45;
+          this._stamina = Math.max(0, this._stamina - 0.28 * dt);
+        } else {
+          this._sprinting = false;
+          sprint = 1.0;
+          this._stamina = Math.min(1.0, this._stamina + 0.22 * dt);
+        }
         const mountMult = this.playerMount === "horse" ? 1.9 : this.playerMount === "boat" ? 1.75 : 1.0;
         const speed2d = 128 * sprint * mountMult;
         const len = Math.hypot(forward, strafe);
@@ -4348,6 +4568,27 @@ export class World3DMode {
         const ns = strafe / len;
         targetVx = (-Math.sin(this.yaw) * nf + Math.cos(this.yaw) * ns) * speed2d;
         targetVy = (-Math.cos(this.yaw) * nf - Math.sin(this.yaw) * ns) * speed2d;
+      } else {
+        this._sprinting = false;
+        this._stamina = Math.min(1.0, this._stamina + 0.22 * dt);
+      }
+    } else {
+      this._sprinting = false;
+      this._stamina = Math.min(1.0, this._stamina + 0.22 * dt);
+    }
+
+    // Dynamic FOV lerp for Sprint + Stamina Bar update
+    const targetFov = this._sprinting ? 76 : this._baseFov;
+    const nextFov = lerp(this.camera.fov, targetFov, Math.min(1, dt * 8));
+    if (Math.abs(nextFov - this.camera.fov) > 0.02) {
+      this.camera.fov = nextFov;
+      this.camera.updateProjectionMatrix();
+    }
+    if (this._staminaBarEl && this._staminaFillEl) {
+      const showStam = this._stamina < 0.99;
+      this._staminaBarEl.classList.toggle("visible", showStam);
+      if (showStam) {
+        this._staminaFillEl.style.width = `${(this._stamina * 100).toFixed(1)}%`;
       }
     }
     const accel = 1.0 - Math.exp(-14.0 * dt);
@@ -4616,10 +4857,32 @@ export class World3DMode {
       this._raceBeaconRing.scale.setScalar(sc);
     }
 
-    // 6e. Throttled Circular Radar / Minimap redraw (~10 Hz, zero 60 FPS impact)
+    // 6e. Throttled Circular Radar (~10 Hz) & Top Compass (~15 Hz)
     if (this._minimapCanvas && now - this._lastMinimapAt > 100) {
       this._lastMinimapAt = now;
       this.drawMinimap(this._minimapCanvas);
+    }
+    if (this._compassCanvas && now - this._lastCompassAt > 66) {
+      this._lastCompassAt = now;
+      this.drawCompass(this._compassCanvas);
+    }
+
+    // 6g. 3D GPU Fireworks Celebration Burst (uniforms only, 0 per-frame allocations)
+    if (this._fireworksPoints && this._fireworksMat) {
+      if (this._fireworkQueue.length && this.elapsed >= this._fireworkQueue[0].startAt) {
+        const nextFw = this._fireworkQueue.shift();
+        this._fireworksMat.uniforms.uOrigin.value.set(nextFw.x, nextFw.y, nextFw.z);
+        this._fireworkAge = 0.0;
+        this._fireworksPoints.visible = true;
+      }
+      if (this._fireworkAge >= 0) {
+        this._fireworkAge += dt;
+        this._fireworksMat.uniforms.uAge.value = this._fireworkAge;
+        if (this._fireworkAge > 2.35) {
+          this._fireworkAge = -1;
+          this._fireworksPoints.visible = false;
+        }
+      }
     }
 
     // 6f. GPU-Driven Atmospheric Particles (uniforms only, 0 CPU vertex updates)

@@ -781,6 +781,17 @@ class PlazaNote(BaseModel):
     created_at: float
 
 
+class CommunityGoal(BaseModel):
+    id: str
+    title: str
+    kind: str  # "wood" | "food" | "any"
+    target: int = 8
+    progress: int = 0
+    contributors: List[str] = Field(default_factory=list)
+    completed_count: int = 0
+    last_completed_at: float = 0.0
+
+
 class VisitorProfileUpdateRequest(BaseModel):
     visitor_id: str = Field(..., min_length=1, max_length=64)
     name: str = Field(..., min_length=2, max_length=20)
@@ -824,6 +835,14 @@ class WorldSnapshot(BaseModel):
     visitor_structures: List[VisitorStructure] = Field(default_factory=list)
     race: RaceState = Field(default_factory=RaceState)
     plaza_notes: List[PlazaNote] = Field(default_factory=list)
+    community_goal: CommunityGoal = Field(
+        default_factory=lambda: CommunityGoal(
+            id="goal-1",
+            title="🔥 Gran Fogata de Alba",
+            kind="wood",
+            target=6,
+        )
+    )
 
 
 DISCOVERY_MILESTONES: List[tuple[float, str]] = [
