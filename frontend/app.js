@@ -1007,7 +1007,7 @@ function renderBeingsList(beings) {
   const key = beings
     .map(
       (b) =>
-        `${b.id}:${b.alive}:${b.is_sick}:${b.role}:${b.action_label}:${b.zone}:${Math.round(b.needs?.health ?? 100)}:${Math.round(b.needs?.mood ?? 0)}:${b.ai_thinking}`
+        `${b.id}:${b.alive}:${b.is_sick}:${b.role}:${b.zone}:${b.action_label}`
     )
     .join("|");
   if (key === state.lastListKey) return;
@@ -2724,17 +2724,26 @@ $("btn-enter-3d")?.addEventListener("click", async () => {
   const overlay = $("world-3d-overlay");
   const host = $("world-3d-canvas-host");
   if (!overlay || !host) return;
+  showToast("⏳ Cargando mundo 3D en primera persona...", "info");
   try {
     const mod = await import("/static/world3d.js");
     overlay.classList.remove("hidden");
-    await apiJson("/api/visitor/state", {
-      method: "POST",
-      body: JSON.stringify({ active: true }),
-    });
+    // Registrar posición del viajero solo si es Admin (los invitados igual pueden recorrer en 3D)
+    if (authState.is_admin) {
+      fetch("/api/visitor/state", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ active: true }),
+      }).catch(() => {});
+    }
     world3dInstance = new mod.World3DMode(host, {
       onSyncPos: (x, y) => {
-        apiJson("/api/visitor/state", {
+        if (!authState.is_admin) return;
+        fetch("/api/visitor/state", {
           method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ active: true, x, y }),
         }).catch(() => {});
       },

@@ -118,7 +118,7 @@ async def world_websocket(websocket: WebSocket) -> None:
     try:
         while True:
             sig = simulation.get_ws_signature()
-            if last_sig is None or sig != last_sig or ticks_since_full >= 9:
+            if last_sig is None or sig != last_sig or ticks_since_full >= 45:
                 payload = simulation.get_snapshot().model_dump()
                 payload["type"] = "full"
                 await websocket.send_json(payload)
@@ -127,7 +127,7 @@ async def world_websocket(websocket: WebSocket) -> None:
             else:
                 await websocket.send_json(simulation.get_delta_snapshot())
                 ticks_since_full += 1
-            await asyncio.sleep(0.33)
+            await asyncio.sleep(0.35)
     except WebSocketDisconnect:
         pass
     except Exception:

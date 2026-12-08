@@ -1,10 +1,28 @@
 // Motor 3D en Primera Persona (Three.js) para entrar y recorrer Vida IA 2D como un habitante
 
-const THREE_CDN = "https://unpkg.com/three@0.170.0/build/three.module.js";
+const THREE_CDNS = [
+  "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "https://esm.sh/three@0.170.0",
+  "https://unpkg.com/three@0.170.0/build/three.module.js",
+];
 const WORLD_TO_3D = 0.25; // 4 px del mapa 2D = 1 metro en 3D (1200x800 -> 300x200 metros)
 const EYE_HEIGHT = 2.6;
 
 let THREE = null;
+
+async function loadThree() {
+  if (THREE) return THREE;
+  let lastErr = null;
+  for (const url of THREE_CDNS) {
+    try {
+      THREE = await import(url);
+      return THREE;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw new Error(`No se pudo cargar Three.js desde los CDNs (${lastErr?.message || "red"})`);
+}
 
 function makeLabelSprite(text, bgColor = "rgba(15,23,42,0.82)", textColor = "#f8fafc") {
   const canvas = document.createElement("canvas");
@@ -12,12 +30,10 @@ function makeLabelSprite(text, bgColor = "rgba(15,23,42,0.82)", textColor = "#f8
   canvas.height = 64;
   const ctx = canvas.getContext("2d");
   ctx.fillStyle = bgColor;
-  ctx.beginPath();
-  ctx.roundRect(8, 10, 240, 44, 14);
-  ctx.fill();
-  ctx.strokeStyle = "rgba(148,163,184,0.45)";
+  ctx.fillRect(8, 10, 240, 44);
+  ctx.strokeStyle = "rgba(148,163,184,0.5)";
   ctx.lineWidth = 2;
-  ctx.stroke();
+  ctx.strokeRect(8, 10, 240, 44);
   ctx.fillStyle = textColor;
   ctx.font = "bold 22px Inter, system-ui, sans-serif";
   ctx.textAlign = "center";
@@ -67,9 +83,7 @@ export class World3DMode {
   }
 
   async start(initialSnapshot) {
-    if (!THREE) {
-      THREE = await import(THREE_CDN);
-    }
+    await loadThree();
     this.snapshot = initialSnapshot;
     const v = initialSnapshot?.visitor;
     this.px = v?.x || 600;
