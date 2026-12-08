@@ -255,7 +255,79 @@ class WorldSimulation:
                     vy=round(random.uniform(-12.0, 12.0), 2),
                 )
             )
+        # 4 caballos corriendo por las praderas (domestican monturas para viajar más rápido)
+        for i in range(4):
+            entities.append(
+                WildlifeEntity(
+                    id=f"horse_{i + 1}",
+                    kind="horse",
+                    x=round(random.uniform(140.0, max(1080.0, self.world_width - 120.0)), 1),
+                    y=round(random.uniform(160.0, max(680.0, self.world_height - 120.0)), 1),
+                    vx=round(random.uniform(-26.0, 26.0), 2),
+                    vy=round(random.uniform(-18.0, 18.0), 2),
+                )
+            )
+        # 4 ovejas pastando cerca de los campos y praderas
+        for i in range(4):
+            entities.append(
+                WildlifeEntity(
+                    id=f"sheep_{i + 1}",
+                    kind="sheep",
+                    x=round(600.0 + random.uniform(-180.0, 180.0), 1),
+                    y=round(650.0 + random.uniform(-90.0, 90.0), 1),
+                    vx=round(random.uniform(-10.0, 10.0), 2),
+                    vy=round(random.uniform(-10.0, 10.0), 2),
+                )
+            )
+        # 4 patos nadando a lo largo del río y lagunas
+        for i in range(4):
+            rx = round(random.uniform(120.0, max(1080.0, self.world_width - 120.0)), 1)
+            ry = round(485.0 + math.sin(rx * 0.0045) * 42.0, 1)
+            entities.append(
+                WildlifeEntity(
+                    id=f"duck_{i + 1}",
+                    kind="duck",
+                    x=rx,
+                    y=ry,
+                    vx=round(random.choice([-14.0, 14.0]), 2),
+                    vy=0.0,
+                )
+            )
         return entities
+
+    def _compute_transport_for_being(self, being: Being, dist: float) -> tuple[str, float]:
+        """Determina el medio de transporte desarrollado por la civilización y su multiplicador de velocidad."""
+        civ = self.civilization
+        sci = civ.science
+        era = civ.era
+        has_tools = int(being.inventory.get("herramientas", 0)) > 0
+
+        if sci >= 220 or era in ("República del Saber", "Civilización Estelar", "Era Trascendente"):
+            civ.transport_tier = "Dirigibles"
+            if dist > 130.0:
+                return "airship", 3.8
+            if dist > 70.0:
+                return "bicycle", 2.3
+            return "foot", 1.0
+        if sci >= 110 or era in ("Ciudad", "Metrópoli"):
+            civ.transport_tier = "Transporte a Vapor"
+            if dist > 115.0:
+                return "steam", 3.1
+            if dist > 65.0:
+                return "bicycle", 2.3
+            return "foot", 1.0
+        if sci >= 45 or has_tools:
+            civ.transport_tier = "Carros y Bicicletas"
+            if dist > 90.0:
+                return "bicycle", 2.3
+            return "foot", 1.0
+        if sci >= 15 or self.day >= 2 or any(w.kind == "horse" for w in civ.ecosystem.wildlife):
+            civ.transport_tier = "Caballos"
+            if dist > 80.0:
+                return "horse", 1.85
+            return "foot", 1.0
+        civ.transport_tier = "A pie"
+        return "foot", 1.0
 
     # ------------------------------------------------------------------
     # Ciclo de vida del bucle
@@ -715,16 +787,20 @@ class WorldSimulation:
             b.age_days = round(b.age_days + sim_hours / 24.0, 3)
             b.life_stage = life_stage_for_age(b.age_days)
 
-            # Movimiento suave hacia (target_x, target_y)
-            speed_factor = 0.65 if b.is_sick else 1.0
+            # Movimiento suave hacia (target_x, target_y) con movilidad evolutiva para distancias grandes
             dx = b.target_x - b.x
             dy = b.target_y - b.y
             dist = math.hypot(dx, dy)
+            transport_kind, transport_mult = self._compute_transport_for_being(b, dist)
+            b.transport = transport_kind
+            map_scale = max(1.0, min(2.4, self.world_width / 1200.0))
+            speed_factor = (0.65 if b.is_sick else 1.0) * transport_mult * map_scale
             if dist > 2.5:
                 step_dist = min(dist, move_speed * speed_factor * dt)
                 b.x = round(_clamp(b.x + (dx / dist) * step_dist, 30.0, self.world_width - 30.0), 1)
                 b.y = round(_clamp(b.y + (dy / dist) * step_dist, 30.0, self.world_height - 30.0), 1)
             else:
+                b.transport = "foot"
                 if now >= self._next_wander_at.get(b.id, 0.0):
                     if b.current_action == "build" and self._active_building():
                         bld = self._active_building()
@@ -2554,16 +2630,31 @@ class WorldSimulation:
 
         if not eco.wildlife:
             eco.wildlife = self._init_wildlife()
+        else:
+            # Completar nuevos animales (caballos, ovejas, patos) si se cargó un mundo anterior
+            existing_kinds = {w.kind for w in eco.wildlife}
+            if "horse" not in existing_kinds or "sheep" not in existing_kinds or "duck" not in existing_kinds:
+                for extra in self._init_wildlife():
+                    if extra.kind in ("horse", "sheep", "duck") and extra.kind not in existing_kinds:
+                        eco.wildlife.append(extra)
 
-        # Movimiento suave de la fauna (aves, ciervos, lobos, peces)
+        # Movimiento suave de la fauna (aves, ciervos, lobos, peces, caballos, ovejas, patos)
         speed_scale = max(0.5, min(2.5, self.speed))
         for w in eco.wildlife:
             if random.random() < 0.04:
-                jitter = 10.0 if w.kind == "bird" else 6.0
+                jitter = 10.0 if w.kind in ("bird", "horse") else 6.0
                 w.vx = round(w.vx + random.uniform(-jitter, jitter), 2)
                 w.vy = round(w.vy + random.uniform(-jitter, jitter), 2)
 
-            max_spd = {"bird": 48.0, "deer": 20.0, "wolf": 26.0, "fish": 16.0}.get(w.kind, 20.0)
+            max_spd = {
+                "bird": 52.0,
+                "horse": 38.0,
+                "deer": 22.0,
+                "wolf": 26.0,
+                "sheep": 12.0,
+                "duck": 15.0,
+                "fish": 16.0,
+            }.get(w.kind, 20.0)
             spd = math.hypot(w.vx, w.vy)
             if spd > max_spd and spd > 0:
                 w.vx = round((w.vx / spd) * max_spd, 2)
@@ -2572,13 +2663,29 @@ class WorldSimulation:
             w.x = round(w.x + w.vx * dt * speed_scale, 1)
             w.y = round(w.y + w.vy * dt * speed_scale, 1)
 
-            if w.kind == "bird":
-                if w.x < 30.0 or w.x > self.world_width - 30.0:
+            if w.kind in ("bird", "horse"):
+                if w.x < 35.0 or w.x > self.world_width - 35.0:
                     w.vx = -w.vx
-                    w.x = round(_clamp(w.x, 30.0, self.world_width - 30.0), 1)
-                if w.y < 30.0 or w.y > self.world_height - 30.0:
+                    w.x = round(_clamp(w.x, 35.0, self.world_width - 35.0), 1)
+                if w.y < 35.0 or w.y > self.world_height - 35.0:
                     w.vy = -w.vy
-                    w.y = round(_clamp(w.y, 30.0, self.world_height - 30.0), 1)
+                    w.y = round(_clamp(w.y, 35.0, self.world_height - 35.0), 1)
+            elif w.kind == "duck":
+                # Nadan siguiendo el cauce del río serpenteante a lo ancho de todo el mapa
+                if w.x < 40.0 or w.x > self.world_width - 40.0:
+                    w.vx = -w.vx
+                    w.x = round(_clamp(w.x, 40.0, self.world_width - 40.0), 1)
+                if abs(w.vx) < 5.0:
+                    w.vx = 12.0 if random.random() < 0.5 else -12.0
+                w.y = round(485.0 + math.sin(w.x * 0.0045) * 42.0, 1)
+                w.vy = 0.0
+            elif w.kind == "sheep":
+                if w.x < 80.0 or w.x > self.world_width - 80.0:
+                    w.vx = -w.vx
+                    w.x = round(_clamp(w.x, 80.0, self.world_width - 80.0), 1)
+                if w.y < 120.0 or w.y > self.world_height - 80.0:
+                    w.vy = -w.vy
+                    w.y = round(_clamp(w.y, 120.0, self.world_height - 80.0), 1)
             elif w.kind == "fish":
                 # Lago del bosque cerca de (960, 600)
                 if abs(w.x - 960.0) > 52.0:
@@ -2588,19 +2695,19 @@ class WorldSimulation:
                     w.vy = -w.vy
                     w.y = round(_clamp(w.y, 560.0, 640.0), 1)
             elif w.kind == "deer":
-                if w.x < 810.0 or w.x > min(self.world_width - 40.0, 1130.0):
+                if w.x < 60.0 or w.x > self.world_width - 40.0:
                     w.vx = -w.vx
-                    w.x = round(_clamp(w.x, 810.0, min(self.world_width - 40.0, 1130.0)), 1)
-                if w.y < 470.0 or w.y > min(self.world_height - 40.0, 730.0):
+                    w.x = round(_clamp(w.x, 60.0, self.world_width - 40.0), 1)
+                if w.y < 100.0 or w.y > self.world_height - 40.0:
                     w.vy = -w.vy
-                    w.y = round(_clamp(w.y, 470.0, min(self.world_height - 40.0, 730.0)), 1)
+                    w.y = round(_clamp(w.y, 100.0, self.world_height - 40.0), 1)
             else:  # wolf
-                if w.x < 880.0 or w.x > min(self.world_width - 35.0, 1165.0):
+                if w.x < 80.0 or w.x > self.world_width - 35.0:
                     w.vx = -w.vx
-                    w.x = round(_clamp(w.x, 880.0, min(self.world_width - 35.0, 1165.0)), 1)
-                if w.y < 510.0 or w.y > min(self.world_height - 35.0, 760.0):
+                    w.x = round(_clamp(w.x, 80.0, self.world_width - 35.0), 1)
+                if w.y < 100.0 or w.y > self.world_height - 35.0:
                     w.vy = -w.vy
-                    w.y = round(_clamp(w.y, 510.0, min(self.world_height - 35.0, 760.0)), 1)
+                    w.y = round(_clamp(w.y, 100.0, self.world_height - 35.0), 1)
 
         # Estaciones reales: Primavera (rebrote de árboles), Invierno (leña y frío)
         if season == "Primavera":

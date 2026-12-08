@@ -395,6 +395,9 @@ export class WorldRenderer {
     // 1. Terrain & Grass (seasonal)
     this._drawTerrain(ctx, seasonKey);
 
+    // 1b. Rivers, natural lagoons & wooden bridges (seasonal ice in winter)
+    this._drawWaterways(ctx, seasonKey);
+
     // 2. Cobblestone paths connecting plaza to all zones
     this._drawPaths(ctx, zones);
 
@@ -1100,6 +1103,92 @@ export class WorldRenderer {
         ctx.beginPath();
         ctx.arc(9.5, -9.5 - step * 0.3, 1, 0, Math.PI * 2);
         ctx.fill();
+      } else if (w.kind === "horse") {
+        // Galloping wild/domestic horse
+        const gallop = Math.abs(Math.sin(this.time * 10 + vis.x * 0.08)) * 2.2;
+        ctx.fillStyle = "rgba(15, 23, 42, 0.24)";
+        ctx.beginPath();
+        ctx.ellipse(0, 5, 12, 4.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.scale(dir, 1);
+        ctx.strokeStyle = "#451a03";
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-7, -2); ctx.lineTo(-8, 5 - gallop);
+        ctx.moveTo(6, -2); ctx.lineTo(8, 5 - (2.2 - gallop));
+        ctx.stroke();
+
+        // Body & tail
+        ctx.fillStyle = "#92400e";
+        roundRectPath(ctx, -10, -10 - gallop * 0.4, 19, 9, 4.5);
+        ctx.fill();
+        ctx.strokeStyle = "#292524";
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(-10, -7); ctx.lineTo(-15, -2 + gallop * 0.3);
+        ctx.stroke();
+
+        // Neck, head & mane
+        ctx.fillStyle = "#78350f";
+        roundRectPath(ctx, 5, -17 - gallop * 0.4, 6, 9, 3);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.ellipse(10, -16 - gallop * 0.4, 5.5, 3.2, 0.25, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (w.kind === "sheep") {
+        // Fluffy grazing sheep
+        const hop = Math.abs(Math.sin(this.time * 5 + vis.x * 0.1)) * 1.0;
+        ctx.fillStyle = "rgba(15, 23, 42, 0.2)";
+        ctx.beginPath();
+        ctx.ellipse(0, 4, 8, 3.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.scale(dir, 1);
+        ctx.strokeStyle = "#1e293b";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(-4, -1); ctx.lineTo(-4, 4 - hop);
+        ctx.moveTo(4, -1); ctx.lineTo(4, 4 - hop);
+        ctx.stroke();
+        // Wool clouds
+        ctx.fillStyle = "#f8fafc";
+        ctx.beginPath();
+        ctx.arc(-4, -6 - hop, 5, 0, Math.PI * 2);
+        ctx.arc(2, -7 - hop, 5.5, 0, Math.PI * 2);
+        ctx.arc(-1, -4 - hop, 4.8, 0, Math.PI * 2);
+        ctx.fill();
+        // Little dark face
+        ctx.fillStyle = "#1e293b";
+        ctx.beginPath();
+        ctx.arc(7.5, -6 - hop, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (w.kind === "duck") {
+        // Cute duck swimming on the river
+        const floatY = Math.sin(this.time * 5 + vis.x * 0.15) * 1.2;
+        ctx.scale(dir, 1);
+        // Water ripple
+        ctx.strokeStyle = "rgba(224, 242, 254, 0.55)";
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.ellipse(0, 2, 7.5, 2.5, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        // Body & head
+        ctx.fillStyle = "#fef08a";
+        ctx.beginPath();
+        ctx.ellipse(0, -1 + floatY, 5.5, 3.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(4.5, -4.5 + floatY, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+        // Orange beak
+        ctx.fillStyle = "#f97316";
+        ctx.beginPath();
+        ctx.moveTo(7, -4.5 + floatY);
+        ctx.lineTo(10.5, -3.8 + floatY);
+        ctx.lineTo(7, -3 + floatY);
+        ctx.closePath();
+        ctx.fill();
       }
 
       ctx.restore();
@@ -1678,6 +1767,12 @@ export class WorldRenderer {
     ctx.translate(x, y);
     if (cScale !== 1) ctx.scale(cScale, cScale);
 
+    // Movilidad / Transporte 2D cuando el habitante viaja largas distancias
+    const tr = being.transport || "foot";
+    if (tr !== "foot" && vis.moving) {
+      this._drawBeingTransport(ctx, tr, bob);
+    }
+
     // Sickness fever aura
     if (being.is_sick) {
       const sp = 1 + Math.sin(this.time * 4.5) * 0.12;
@@ -2052,6 +2147,167 @@ export class WorldRenderer {
       }
     }
 
+    ctx.restore();
+  }
+
+  _drawWaterways(ctx, seasonKey) {
+    const isWinter = seasonKey === "winter";
+    const bankColor = isWinter ? "#cbd5e1" : "#cbb38a";
+    const waterColor = isWinter ? "#93c5fd" : "#2b8cbe";
+    const shimmerColor = isWinter ? "rgba(255, 255, 255, 0.55)" : "rgba(186, 230, 253, 0.45)";
+
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    // Río serpenteante que atraviesa todo el ancho actual del mundo
+    const buildRiverPath = () => {
+      ctx.beginPath();
+      const step = 45;
+      for (let rx = -20; rx <= this.worldWidth + 40; rx += step) {
+        const ry = 485 + Math.sin(rx * 0.0045) * 42;
+        if (rx === -20) ctx.moveTo(rx, ry);
+        else ctx.lineTo(rx, ry);
+      }
+    };
+
+    // Orilla de arena/piedra
+    buildRiverPath();
+    ctx.strokeStyle = bankColor;
+    ctx.lineWidth = 44;
+    ctx.stroke();
+
+    // Cauce principal de agua
+    buildRiverPath();
+    ctx.strokeStyle = waterColor;
+    ctx.lineWidth = 32;
+    ctx.stroke();
+
+    // Brillo animado de la corriente
+    buildRiverPath();
+    ctx.strokeStyle = shimmerColor;
+    ctx.lineWidth = 4;
+    ctx.setLineDash([18, 28]);
+    ctx.lineDashOffset = -(this.time * 26);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Lagunas naturales (una al oeste + una extra cada ~950px cuando el mapa crece)
+    const lagoons = [{ x: 115, y: 425, rx: 58, ry: 34 }];
+    for (let lx = 1380; lx < this.worldWidth - 100; lx += 900) {
+      lagoons.push({ x: lx, y: 290 + ((lx * 37) % 280), rx: 68, ry: 40 });
+    }
+    for (const lg of lagoons) {
+      ctx.fillStyle = bankColor;
+      ctx.beginPath();
+      ctx.ellipse(lg.x, lg.y, lg.rx + 7, lg.ry + 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = waterColor;
+      ctx.beginPath();
+      ctx.ellipse(lg.x, lg.y, lg.rx, lg.ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const pulse = Math.sin(this.time * 2.2 + lg.x) * 3;
+      ctx.strokeStyle = shimmerColor;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(lg.x - 6, lg.y - 3, Math.max(8, lg.rx * 0.45 + pulse), Math.max(5, lg.ry * 0.35 + pulse * 0.5), 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Puentes de madera en cruces clave sobre el río
+    const bridgeXs = [245, 600, 955];
+    for (let bx = 1320; bx < this.worldWidth - 80; bx += 420) {
+      bridgeXs.push(bx);
+    }
+    for (const bx of bridgeXs) {
+      const by = 485 + Math.sin(bx * 0.0045) * 42;
+      ctx.save();
+      ctx.translate(bx, by);
+      ctx.fillStyle = "#78350f";
+      roundRectPath(ctx, -18, -24, 36, 48, 4);
+      ctx.fill();
+      ctx.strokeStyle = "#d97706";
+      ctx.lineWidth = 2;
+      for (let py = -18; py <= 18; py += 6) {
+        ctx.beginPath();
+        ctx.moveTo(-15, py);
+        ctx.lineTo(15, py);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = "#451a03";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(-18, -24); ctx.lineTo(-18, 24);
+      ctx.moveTo(18, -24); ctx.lineTo(18, 24);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  _drawBeingTransport(ctx, transport, bob) {
+    ctx.save();
+    if (transport === "horse") {
+      // Montura de caballo marrón debajo del muñequito
+      ctx.fillStyle = "#78350f";
+      roundRectPath(ctx, -14, -4 - bob * 0.4, 28, 10, 5);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(13, -9 - bob * 0.4, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#451a03";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-9, 5); ctx.lineTo(-10, 10 - bob * 0.6);
+      ctx.moveTo(9, 5); ctx.lineTo(10, 10 - (2 - bob * 0.6));
+      ctx.stroke();
+    } else if (transport === "bicycle") {
+      // Ruedas y cuadro de bicicleta / carro liviano
+      ctx.strokeStyle = "#e2e8f0";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(-10, 5, 5.5, 0, Math.PI * 2);
+      ctx.arc(10, 5, 5.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = "#38bdf8";
+      ctx.beginPath();
+      ctx.moveTo(-10, 5); ctx.lineTo(0, -1); ctx.lineTo(10, 5);
+      ctx.stroke();
+    } else if (transport === "steam") {
+      // Vehículo / vagón a vapor con humo blanco
+      ctx.fillStyle = "#b45309";
+      roundRectPath(ctx, -15, -3, 30, 11, 4);
+      ctx.fill();
+      ctx.fillStyle = "#1e293b";
+      ctx.beginPath();
+      ctx.arc(-9, 8, 4, 0, Math.PI * 2);
+      ctx.arc(9, 8, 4, 0, Math.PI * 2);
+      ctx.fill();
+      // Humo de vapor
+      ctx.fillStyle = "rgba(241, 245, 249, 0.72)";
+      ctx.beginPath();
+      ctx.arc(-16, -8 - (this.time * 12) % 8, 4, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (transport === "airship") {
+      // Globo / dirigible flotando suavemente sobre el personaje
+      const floatOff = Math.sin(this.time * 4) * 2.5;
+      ctx.strokeStyle = "#cbd5e1";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(-6, -16); ctx.lineTo(-10, -34 + floatOff);
+      ctx.moveTo(6, -16); ctx.lineTo(10, -34 + floatOff);
+      ctx.stroke();
+      ctx.fillStyle = "#f59e0b";
+      ctx.beginPath();
+      ctx.ellipse(0, -42 + floatOff, 18, 11, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#fef3c7";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
     ctx.restore();
   }
 }

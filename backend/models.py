@@ -199,6 +199,7 @@ class Being(BaseModel):
     role: str = "Habitante"
     personal_goal: str = ""
     faction: str = "Independiente"
+    transport: str = "foot"  # "foot"|"horse"|"bicycle"|"steam"|"airship"
     inventory: Dict[str, int] = Field(
         default_factory=lambda: {"trigo": 0, "pan": 1, "madera": 1, "hierbas": 0, "herramientas": 0}
     )
@@ -406,6 +407,7 @@ class CivilizationState(BaseModel):
     laws: List[CivLaw] = Field(default_factory=list)
     council_count: int = 0
     autonomy_level: int = 1
+    transport_tier: str = "A pie"
     library_books: List[BookEntry] = Field(default_factory=list)
     factions: List[FactionInfo] = Field(default_factory=default_factions)
     votes: List[VoteRecord] = Field(default_factory=list)
