@@ -178,6 +178,7 @@ class WorldSimulation:
         )
         self._race_runs: Dict[str, Dict[str, Any]] = {}
         self._note_cooldowns: Dict[str, float] = {}
+        self._citizen_social_cooldowns: Dict[str, float] = {}
         self._last_collectible_spawn_at: float = 0.0
         self.plugin_engine: PluginEngine = PluginEngine(PROJECT_ROOT)
 
@@ -4305,6 +4306,120 @@ class WorldSimulation:
             "ok": True,
             "new_achievements": newly,
             "achievements": list(prof["achievements"]),
+        }
+
+    # ------------------------------------------------------------------
+    # Fase 7: Interacción Social 3D Visitante -> Habitante (0 tokens IA)
+    # ------------------------------------------------------------------
+    def visitor_socialize_citizen(
+        self,
+        visitor_id: str,
+        being_id: str,
+        action: str = "greet",
+    ) -> Dict[str, Any]:
+        vid = (visitor_id or "").strip()[:64]
+        bid = (being_id or "").strip()[:64]
+        act = (action or "greet").strip().lower()
+        if act not in ("greet", "gift", "music"):
+            raise ValueError("Acción inválida. Usa: greet, gift o music.")
+
+        being = self.beings.get(bid)
+        if not being or not being.alive:
+            raise ValueError("Habitante no encontrado.")
+
+        now = time.monotonic()
+        cd_key = f"{vid}:{bid}"
+        last_ts = self._citizen_social_cooldowns.get(cd_key, 0.0)
+        if last_ts > 0.0 and (now - last_ts) < 20.0:
+            raise ValueError("Esperá unos segundos antes de volver a interactuar con este habitante.")
+
+        vis = self.visitors.get(vid)
+        prof = self._get_or_create_visitor_profile(vid, vis.name if vis else "Viajero")
+        vname = str(prof["name"])
+        season = self.civilization.season
+        role_l = (being.role or "habitante").lower()
+
+        if act == "greet":
+            being.needs.mood = round(_clamp(being.needs.mood + 6.0), 1)
+            pts = 5
+            if being.needs.mood >= 75:
+                replies = [
+                    f"¡Hola, {vname}! Qué linda {season.lower()} tenemos hoy en {self.civilization.name}.",
+                    f"¡Saludos, {vname}! Como {role_l}, siempre me alegra ver viajeros amigables.",
+                    f"¡Qué buena energía traés, {vname}! Bienvenido a nuestro rincón.",
+                ]
+            else:
+                replies = [
+                    f"Gracias por saludar, {vname}… necesitaba una palabra amable hoy.",
+                    f"Hola, {vname}. Esta {season.lower()} cuesta un poco, pero tu visita anima.",
+                ]
+            reply = random.choice(replies)
+            being.speech = reply
+            being.speech_ttl = 5.0
+        elif act == "gift":
+            inv = prof["inventory"]
+            chosen_item = ""
+            for key in ("herbs", "fish", "wood", "treasures"):
+                if int(inv.get(key, 0)) >= 1:
+                    chosen_item = key
+                    break
+            if not chosen_item:
+                raise ValueError("No tenés recursos en tu mochila para regalar (juntá hierbas, peces o madera).")
+            inv[chosen_item] -= 1
+            item_labels = {
+                "herbs": "hierbas frescas",
+                "fish": "un pez recién pescado",
+                "wood": "madera del bosque",
+                "treasures": "un tesoro brillante",
+            }
+            being.needs.mood = round(_clamp(being.needs.mood + 14.0), 1)
+            being.needs.energy = round(_clamp(being.needs.energy + 10.0), 1)
+            pts = 12
+            reply = f"¡Oh, {item_labels[chosen_item]}! Muchísimas gracias, {vname}; me viene genial como {role_l}."
+            being.speech = reply
+            being.speech_ttl = 6.0
+        else:  # music
+            being.needs.mood = round(_clamp(being.needs.mood + 8.0), 1)
+            nearby_boosted = 0
+            for other in self._living_beings():
+                if other.id != being.id and math.hypot(other.x - being.x, other.y - being.y) <= 120.0:
+                    other.needs.mood = round(_clamp(other.needs.mood + 5.0), 1)
+                    nearby_boosted += 1
+                    if nearby_boosted >= 3:
+                        break
+            pts = 4
+            replies = [
+                f"🎶 ¡Qué melodía tan hermosa, {vname}! Todo el pueblo sonríe con tu música.",
+                f"🎵 ¡Bravo, {vname}! Esa canción alegra esta {season.lower()} en {self.civilization.name}.",
+                f"🎶 Me encanta escucharte tocar, {vname}; hasta se me olvida el cansancio.",
+            ]
+            reply = random.choice(replies)
+            being.speech = reply
+            being.speech_ttl = 5.0
+
+        self._citizen_social_cooldowns[cd_key] = now
+        prof["points"] = int(prof["points"]) + pts
+        prof["rank"] = self._rank_for_points(int(prof["points"]))
+        self._sync_profile_to_presence(vid)
+
+        public_profile = {
+            "visitor_id": prof["visitor_id"],
+            "name": prof["name"],
+            "points": prof["points"],
+            "rank": prof["rank"],
+            "cosmetic": prof["cosmetic"],
+            "mount": prof.get("mount", "none"),
+            "inventory": dict(prof["inventory"]),
+            "achievements": list(prof.get("achievements", [])),
+        }
+        return {
+            "ok": True,
+            "action": act,
+            "being_id": being.id,
+            "being_name": being.name,
+            "reply": reply,
+            "points_awarded": pts,
+            "profile": public_profile,
         }
 
     # ------------------------------------------------------------------

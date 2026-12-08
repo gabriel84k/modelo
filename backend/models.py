@@ -813,6 +813,12 @@ class VisitorNoteRequest(BaseModel):
     text: str = Field(..., min_length=2, max_length=90)
 
 
+class VisitorSocialCitizenRequest(BaseModel):
+    visitor_id: str = Field(..., min_length=1, max_length=64)
+    being_id: str = Field(..., min_length=1, max_length=64)
+    action: str = Field("greet", max_length=16)  # "greet" | "gift" | "music"
+
+
 class WorldSnapshot(BaseModel):
     day: int
     hour: float

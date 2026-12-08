@@ -166,4 +166,39 @@ export class AmbientAudioEngine {
       osc.stop(t0 + 0.28);
     });
   }
+
+  playLuteMelody() {
+    if (!this._ensureInit() || !this.ctx) return;
+    if (this.ctx.state === "suspended") {
+      this.ctx.resume().catch(() => {});
+    }
+
+    // 3 charming 5-note pentatonic folk lute/harp arpeggios
+    const motifs = [
+      [293.66, 369.99, 440.0, 587.33, 493.88], // D major pentatonic
+      [392.0, 440.0, 493.88, 587.33, 659.25], // G major pentatonic
+      [329.63, 392.0, 440.0, 523.25, 587.33], // A minor folk
+    ];
+    const notes = motifs[Math.floor(Math.random() * motifs.length)];
+    const now = this.ctx.currentTime;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.value = 1850;
+    filter.connect(this.ctx.destination);
+
+    notes.forEach((freq, idx) => {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = "triangle";
+      const t0 = now + idx * 0.135;
+      osc.frequency.setValueAtTime(freq, t0);
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.exponentialRampToValueAtTime(0.14, t0 + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.44);
+      osc.connect(gain).connect(filter);
+      osc.start(t0);
+      osc.stop(t0 + 0.46);
+    });
+  }
 }

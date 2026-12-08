@@ -53,6 +53,7 @@ from .models import (
     VisitorProfileUpdateRequest,
     VisitorRaceCheckpointRequest,
     VisitorRaceStartRequest,
+    VisitorSocialCitizenRequest,
     VoteRequest,
     WorldEventRequest,
     WorldSnapshot,
@@ -563,6 +564,14 @@ async def add_plaza_note_endpoint(req: VisitorNoteRequest) -> Dict[str, Any]:
 async def unlock_visitor_achievement_endpoint(req: VisitorAchievementRequest) -> Dict[str, Any]:
     try:
         return simulation.unlock_client_achievement(req.visitor_id, req.achievement_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/visitor/citizen-social")
+async def visitor_social_citizen_endpoint(req: VisitorSocialCitizenRequest) -> Dict[str, Any]:
+    try:
+        return simulation.visitor_socialize_citizen(req.visitor_id, req.being_id, req.action)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

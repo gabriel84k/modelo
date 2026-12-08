@@ -2911,6 +2911,14 @@ function update3DGameplayHud(snap = state.snapshot, selfOverride = null) {
     lastGoalCompletedCount = doneCount;
   }
 
+  // Highlight lantern button gently at night if off
+  const lanternBtn = $("btn-3d-lantern");
+  if (lanternBtn && world3dInstance) {
+    const hr = Number(snap?.hour ?? 12);
+    const isNight = hr >= 19 || hr < 6;
+    lanternBtn.classList.toggle("night-suggest", isNight && !world3dInstance.isLanternOn());
+  }
+
   const me = selfOverride || getSelfVisitor(snap);
   if (me) {
     const rankEl = $("fp-rank");
@@ -3262,6 +3270,61 @@ async function buildStructure3D(kind, text = "") {
   }
 }
 
+let quality3D = localStorage.getItem("vidaia_3d_quality") || "high";
+const QUALITY_LABELS = { high: "⚡ Alta", medium: "⚡ Media", turbo: "⚡ Turbo" };
+
+function applyQuality3D(level) {
+  quality3D = level === "turbo" || level === "medium" ? level : "high";
+  localStorage.setItem("vidaia_3d_quality", quality3D);
+  const btn = $("btn-3d-quality");
+  if (btn) btn.textContent = QUALITY_LABELS[quality3D];
+  world3dInstance?.setQuality?.(quality3D);
+}
+
+function toggleLantern3D() {
+  if (!world3dInstance) return;
+  const on = world3dInstance.toggleLantern();
+  const btn = $("btn-3d-lantern");
+  if (btn) {
+    btn.classList.toggle("active", on);
+    btn.classList.remove("night-suggest");
+  }
+  ambientAudio.playChime("collect");
+}
+
+async function citizenSocial3D(action, being) {
+  if (!being?.id) return;
+  try {
+    const res = await apiJson("/api/visitor/citizen-social", {
+      method: "POST",
+      body: JSON.stringify({ visitor_id: myVisitorId, being_id: being.id, action }),
+    });
+    if (res?.profile) update3DGameplayHud(state.snapshot, res.profile);
+    ambientAudio.playChime("collect");
+    const pts = res?.points_awarded ? ` (+${res.points_awarded} pts)` : "";
+    showToast(`💬 ${res?.being_name || being.name}: "${res?.reply || "¡Hola!"}"${pts}`, "success");
+    showAchievementToasts(res?.new_achievements);
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+async function playLute3D() {
+  ambientAudio.playLuteMelody();
+  fetch("/api/visitor/emote", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ visitor_id: myVisitorId, emote: "🎵" }),
+  }).catch(() => {});
+  const near = world3dInstance?.getNearestLivingBeing?.(65);
+  if (near) {
+    citizenSocial3D("music", near);
+  } else {
+    showToast("🎵 Tocás una melodía folk en tu laúd...", "info");
+  }
+}
+
 function openVisitorChat3D() {
   const box = $("fp-visitor-chat-box");
   if (!box) return;
@@ -3293,15 +3356,30 @@ $("btn-enter-3d")?.addEventListener("click", async () => {
       },
       onNearestChange: (being) => {
         const bar = $("fp-interact-bar");
-        if (!bar) return;
-        if (being) {
-          $("fp-target-name").textContent = being.name;
-          $("fp-target-meta").textContent = `${being.role || "Habitante"} · ❤️ ${Math.round(being.needs?.health ?? 100)}%`;
-          bar.classList.remove("hidden");
-        } else {
-          bar.classList.add("hidden");
+        const citPrompt = $("fp-citizen-prompt");
+        if (bar) {
+          if (being) {
+            $("fp-target-name").textContent = being.name;
+            $("fp-target-meta").textContent = `${being.role || "Habitante"} · ❤️ ${Math.round(being.needs?.health ?? 100)}%`;
+            bar.classList.remove("hidden");
+          } else {
+            bar.classList.add("hidden");
+          }
+        }
+        if (citPrompt) {
+          const near65 = world3dInstance?.getNearestLivingBeing?.(65);
+          if (near65) {
+            const cn = $("fp-citizen-name");
+            if (cn) cn.textContent = near65.name;
+            citPrompt.classList.remove("hidden");
+          } else {
+            citPrompt.classList.add("hidden");
+          }
         }
       },
+      onCitizenSocial: (action, being) => citizenSocial3D(action, being),
+      onToggleLantern: () => toggleLantern3D(),
+      onPlayLute: () => playLute3D(),
       onNearestCollectibleChange: (col) => {
         const bar = $("fp-collect-bar");
         if (!bar) return;
@@ -3325,6 +3403,8 @@ $("btn-enter-3d")?.addEventListener("click", async () => {
     world3dInstance.setMinimapCanvas($("minimap-3d"));
     world3dInstance.setCompassCanvas($("compass-3d"));
     world3dInstance.setStaminaElements($("fp-stamina-bar"), $("fp-stamina-fill"));
+    world3dInstance.setFpsElement($("fp-fps-badge"));
+    applyQuality3D(quality3D);
     const nameInp = $("fp-profile-name");
     if (nameInp && myVisitorName) nameInp.value = myVisitorName;
     if (state.snapshot?.visitor) update3DHudFromVisitor(state.snapshot.visitor);
@@ -3340,7 +3420,9 @@ $("btn-exit-3d")?.addEventListener("click", async () => {
   $("world-3d-overlay")?.classList.add("hidden");
   $("fp-chat-box")?.classList.add("hidden");
   $("fp-interact-bar")?.classList.add("hidden");
+  $("fp-citizen-prompt")?.classList.add("hidden");
   $("fp-collect-bar")?.classList.add("hidden");
+  $("btn-3d-lantern")?.classList.remove("active", "night-suggest");
   $("fp-missions-drawer")?.classList.add("hidden");
   $("fp-visitor-chat-box")?.classList.add("hidden");
   $("fp-build-popover")?.classList.add("hidden");
@@ -3354,6 +3436,23 @@ $("btn-exit-3d")?.addEventListener("click", async () => {
   world3dInstance = null;
   fpChatTarget = null;
   sendVisitorPresence(false);
+});
+
+$("btn-3d-quality")?.addEventListener("click", () => {
+  const next = quality3D === "high" ? "medium" : quality3D === "medium" ? "turbo" : "high";
+  applyQuality3D(next);
+  showToast(`⚡ Calidad 3D: ${QUALITY_LABELS[next]}`, "info");
+});
+
+$("btn-3d-lantern")?.addEventListener("click", () => toggleLantern3D());
+$("btn-3d-lute")?.addEventListener("click", () => playLute3D());
+$("fp-btn-citizen-greet")?.addEventListener("click", () => {
+  const near = world3dInstance?.getNearestLivingBeing?.(65);
+  if (near) citizenSocial3D("greet", near);
+});
+$("fp-btn-citizen-gift")?.addEventListener("click", () => {
+  const near = world3dInstance?.getNearestLivingBeing?.(65);
+  if (near) citizenSocial3D("gift", near);
 });
 
 $("btn-3d-photo")?.addEventListener("click", () => {

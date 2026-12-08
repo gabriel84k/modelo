@@ -579,6 +579,14 @@ export class World3DMode {
     this._fireworksMat = null;
     this._fireworkAge = -1;
     this._fireworkQueue = [];
+    this._lanternOn = false;
+    this._lanternLight = null;
+    this._lanternGroup = null;
+    this._fps = 60;
+    this._fpsFrames = 0;
+    this._fpsLastAt = 0;
+    this._fpsBadgeEl = null;
+    this._qualityLevel = "high";
 
     // Dynamic world elements (animated each frame)
     this.waterShaderMats = [];
@@ -702,6 +710,10 @@ export class World3DMode {
     this._compassCanvas = null;
     this._staminaBarEl = null;
     this._staminaFillEl = null;
+    this._lanternOn = false;
+    this._lanternLight = null;
+    this._lanternGroup = null;
+    this._fpsBadgeEl = null;
     this.staticSignature = "";
     this._terrainMeta = null;
     this._bridges = [];
@@ -709,7 +721,50 @@ export class World3DMode {
 
   _getTargetPixelRatio() {
     const dpr = window.devicePixelRatio || 1;
-    return window.innerWidth < 900 ? Math.min(dpr, 1.35) : Math.min(dpr, 1.75);
+    if (this._qualityLevel === "turbo") return 0.75;
+    if (this._qualityLevel === "medium") return 1.0;
+    return Math.min(dpr, 1.5);
+  }
+
+  setQuality(level) {
+    const q = level === "turbo" || level === "medium" ? level : "high";
+    this._qualityLevel = q;
+    if (!this.renderer) return;
+    this.renderer.setPixelRatio(this._getTargetPixelRatio());
+    const shadowsOn = q !== "turbo";
+    this.renderer.shadowMap.enabled = shadowsOn;
+    if (this.sunLight) this.sunLight.castShadow = shadowsOn;
+    if (shadowsOn) this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  setFpsElement(el) {
+    this._fpsBadgeEl = el || null;
+  }
+
+  toggleLantern() {
+    this._lanternOn = !this._lanternOn;
+    if (this._lanternGroup) this._lanternGroup.visible = this._lanternOn;
+    if (this._lanternLight) this._lanternLight.intensity = this._lanternOn ? 2.2 : 0;
+    return this._lanternOn;
+  }
+
+  isLanternOn() {
+    return this._lanternOn;
+  }
+
+  getNearestLivingBeing(maxDist = 65) {
+    let best = null;
+    let bestDist = maxDist;
+    for (const mesh of this.beingMeshes.values()) {
+      const b = mesh.userData.being;
+      if (!b || b.alive === false) continue;
+      const d = Math.hypot((b.x ?? 0) - this.px, (b.y ?? 0) - this.py);
+      if (d < bestDist) {
+        bestDist = d;
+        best = { id: b.id, name: b.name, role: b.role || "Habitante", dist: d };
+      }
+    }
+    return best;
   }
 
   _initSharedResources() {
@@ -1536,6 +1591,29 @@ export class World3DMode {
     boatView.visible = this.playerMount === "boat";
     this.camera.add(boatView);
     this._fpBoatView = boatView;
+
+    // 3. First-person Adventurer Brass Lantern (lower-left of camera, 0 shadow cost)
+    const lanternLight = new THREE.PointLight(0xffb454, 0, 26, 1.5);
+    lanternLight.castShadow = false;
+    lanternLight.position.set(-0.55, -0.42, -0.85);
+    this.camera.add(lanternLight);
+    this._lanternLight = lanternLight;
+
+    const lanternGrp = new THREE.Group();
+    lanternGrp.position.set(-0.62, -0.58, -1.05);
+    const lBase = new THREE.Mesh(this.sharedGeos.unitCyl, this.sharedMats.brass);
+    lBase.scale.set(0.11, 0.06, 0.11);
+    lBase.position.y = -0.14;
+    const lCore = new THREE.Mesh(this.sharedGeos.lowSphere, this.sharedMats.cabinWin);
+    lCore.scale.set(0.095, 0.13, 0.095);
+    lCore.position.y = 0.0;
+    const lCap = new THREE.Mesh(this.sharedGeos.pineTier, this.sharedMats.brass);
+    lCap.scale.set(0.13, 0.09, 0.13);
+    lCap.position.y = 0.15;
+    lanternGrp.add(lBase, lCore, lCap);
+    lanternGrp.visible = this._lanternOn;
+    this.camera.add(lanternGrp);
+    this._lanternGroup = lanternGrp;
   }
 
   _initSkyAndWeather() {
@@ -4912,6 +4990,24 @@ export class World3DMode {
       }
     }
 
+    // 6h. 3D Adventurer Lantern flicker + rolling 500ms FPS average
+    if (this._lanternOn && this._lanternLight) {
+      this._lanternLight.intensity = 2.2 + Math.sin(this.elapsed * 9.0) * 0.15;
+      if (this._lanternGroup) {
+        this._lanternGroup.position.y = -0.58 + Math.sin(this.walkPhase) * 0.025 * this.bobAmount;
+      }
+    }
+    this._fpsFrames++;
+    if (!this._fpsLastAt) this._fpsLastAt = now;
+    if (now - this._fpsLastAt >= 500) {
+      this._fps = Math.round((this._fpsFrames * 1000) / Math.max(1, now - this._fpsLastAt));
+      this._fpsFrames = 0;
+      this._fpsLastAt = now;
+      if (this._fpsBadgeEl) {
+        this._fpsBadgeEl.textContent = `${this._fps} FPS`;
+      }
+    }
+
     // 7. Sync visitor coordinates + yaw to backend every 450ms
     if (now - this.lastSyncAt > 450) {
       this.lastSyncAt = now;
@@ -4929,13 +5025,25 @@ export class World3DMode {
       const typing = document.activeElement?.tagName === "INPUT" || document.activeElement?.tagName === "TEXTAREA";
       if (typing) return;
       this.keys.add(e.code);
-      if (e.code === "KeyE" && this.nearestBeing) {
-        if (document.pointerLockElement) document.exitPointerLock?.();
-        this.callbacks.onInteract?.("talk", this.nearestBeing);
-      } else if (e.code === "KeyG" && this.nearestBeing) {
-        this.callbacks.onInteract?.("gift", this.nearestBeing);
-      } else if (e.code === "KeyF" && this.nearestBeing) {
-        this.callbacks.onInteract?.("harm", this.nearestBeing);
+      if (e.code === "KeyE") {
+        const nearCit = this.getNearestLivingBeing(65);
+        if (nearCit && this.callbacks.onCitizenSocial) {
+          this.callbacks.onCitizenSocial("greet", nearCit);
+        } else if (this.nearestBeing) {
+          if (document.pointerLockElement) document.exitPointerLock?.();
+          this.callbacks.onInteract?.("talk", this.nearestBeing);
+        }
+      } else if (e.code === "KeyG") {
+        const nearCit = this.getNearestLivingBeing(65);
+        if (nearCit && this.callbacks.onCitizenSocial) {
+          this.callbacks.onCitizenSocial("gift", nearCit);
+        } else if (this.nearestBeing) {
+          this.callbacks.onInteract?.("gift", this.nearestBeing);
+        }
+      } else if (e.code === "KeyF") {
+        this.callbacks.onToggleLantern?.();
+      } else if (e.code === "KeyM") {
+        this.callbacks.onPlayLute?.();
       } else if (e.code === "KeyC" && this.nearestCollectible) {
         this.callbacks.onCollect?.(this.nearestCollectible);
       } else if (e.code === "KeyT") {

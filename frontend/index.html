@@ -785,6 +785,10 @@
         </div>
       </div>
       <div class="fp-hud-right">
+        <span id="fp-fps-badge" class="fp-fps-badge" title="Rendimiento 3D en vivo">60 FPS</span>
+        <button type="button" id="btn-3d-quality" class="btn btn-secondary btn-sm" title="Cambiar calidad gráfica 3D (Alta / Media / Turbo)">⚡ Alta</button>
+        <button type="button" id="btn-3d-lantern" class="btn btn-secondary btn-sm" title="Encender o apagar farol 3D [F]">🔦 Farol</button>
+        <button type="button" id="btn-3d-lute" class="btn btn-secondary btn-sm" title="Tocar laúd folk [M]">🎵</button>
         <button type="button" id="btn-3d-photo" class="btn btn-secondary btn-sm" title="Tomar foto postal 3D">📸 Foto</button>
         <button type="button" id="btn-3d-audio" class="btn btn-secondary btn-sm" title="Activar o silenciar sonido ambiental procedural">🔇 Ambiente</button>
         <button type="button" id="btn-exit-3d" class="btn btn-secondary btn-sm">🗺️ Volver a 2D</button>
@@ -897,6 +901,12 @@
         <div id="fp-fish-cursor" class="fp-fish-cursor"></div>
       </div>
       <button type="button" id="fp-btn-fish-pull" class="btn btn-primary btn-xs">🎣 ¡Tirar!</button>
+    </div>
+
+    <!-- Prompt Social Rápido con Habitante (0 tokens IA) -->
+    <div id="fp-citizen-prompt" class="fp-citizen-prompt hidden">
+      <button type="button" id="fp-btn-citizen-greet" class="btn btn-secondary btn-xs">👋 Saludar a <strong id="fp-citizen-name">Habitante</strong> (E)</button>
+      <button type="button" id="fp-btn-citizen-gift" class="btn btn-secondary btn-xs">🎁 Regalar (G)</button>
     </div>
 
     <!-- Prompt de Interacción Cara a Cara -->
