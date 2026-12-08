@@ -440,6 +440,9 @@ function applySnapshot(snap) {
     if (snap.community_goal) {
       cur.community_goal = snap.community_goal;
     }
+    if (snap.daily_relic) {
+      cur.daily_relic = snap.daily_relic;
+    }
     update3DGameplayHud(cur);
     renderer.setSnapshot(cur);
     world3dInstance?.updateSnapshot(cur);
@@ -2931,13 +2934,19 @@ function update3DGameplayHud(snap = state.snapshot, selfOverride = null) {
       bpEl.textContent = `🐟 ${inv.fish || 0} · 🌿 ${inv.herbs || 0} · 🪵 ${inv.wood || 0} · 💎 ${inv.treasures || 0}`;
     }
     const activeCos = me.cosmetic || "none";
-    document.querySelectorAll(".fp-cosmetic-btn").forEach((btn) => {
+    document.querySelectorAll(".fp-cosmetic-btn[data-cosmetic]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.cosmetic === activeCos);
     });
+    const activePet = me.pet || "none";
+    document.querySelectorAll(".fp-pet-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.pet === activePet);
+    });
+    world3dInstance?.setPlayerPet?.(activePet);
     if (me.mount) {
       syncMountUiState(me.mount);
     }
   }
+  updateRelicRadarPill(snap);
 
   const drawer = $("fp-missions-drawer");
   if (!drawer || drawer.classList.contains("hidden")) return;
@@ -3325,6 +3334,65 @@ async function playLute3D() {
   }
 }
 
+function isRelicClaimable(snap = state.snapshot) {
+  const rel = snap?.daily_relic;
+  if (!rel || rel.x == null || rel.y == null || !world3dInstance) return false;
+  if (Array.isArray(rel.found_by) && rel.found_by.includes(myVisitorId)) return false;
+  const pos = world3dInstance.getPlayerPos?.();
+  if (!pos) return false;
+  return Math.hypot(pos.x - rel.x, pos.y - rel.y) <= 65;
+}
+
+function updateRelicRadarPill(snap = state.snapshot) {
+  const pill = $("hud-3d-relic");
+  if (!pill) return;
+  const rel = snap?.daily_relic;
+  const found = Array.isArray(rel?.found_by) && rel.found_by.includes(myVisitorId);
+  if (!rel || rel.x == null || found || !world3dInstance) {
+    pill.classList.add("hidden");
+    pill.classList.remove("ready");
+    return;
+  }
+  const pos = world3dInstance.getPlayerPos?.() || { x: 600, y: 445 };
+  const dist = Math.hypot(pos.x - rel.x, pos.y - rel.y);
+  pill.classList.remove("hidden");
+  if (dist <= 65) {
+    pill.textContent = "🏺 ¡Reliquia aquí! (Tocá o presioná R)";
+    pill.classList.add("ready");
+  } else if (dist <= 140) {
+    pill.textContent = "🏺 Reliquia: 🔥 Caliente";
+    pill.classList.remove("ready");
+  } else if (dist <= 260) {
+    pill.textContent = "🏺 Reliquia: 🌤️ Tibio";
+    pill.classList.remove("ready");
+  } else {
+    pill.textContent = "🏺 Reliquia: ❄️ Frío";
+    pill.classList.remove("ready");
+  }
+}
+
+async function claimDailyRelic3D() {
+  if (!isRelicClaimable()) return;
+  try {
+    const res = await apiJson("/api/visitor/relic/claim", {
+      method: "POST",
+      body: JSON.stringify({ visitor_id: myVisitorId }),
+    });
+    if (res?.daily_relic && state.snapshot) {
+      state.snapshot.daily_relic = res.daily_relic;
+    }
+    if (res?.profile) update3DGameplayHud(state.snapshot, res.profile);
+    updateRelicRadarPill(state.snapshot);
+    world3dInstance?.updateSnapshot?.(state.snapshot);
+    world3dInstance?.triggerFireworks?.();
+    ambientAudio.playChime("fireworks");
+    showToast(`🏺 ¡Encontraste ${res?.relic_name || "la Reliquia Diaria"}! (+${res?.points_awarded || 50} pts)`, "success");
+    showAchievementToasts(res?.new_achievements);
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
 function openVisitorChat3D() {
   const box = $("fp-visitor-chat-box");
   if (!box) return;
@@ -3346,6 +3414,7 @@ $("btn-enter-3d")?.addEventListener("click", async () => {
       onSyncPos: (x, y, yaw) => {
         sendVisitorPresence(true, x, y, yaw);
         updateRaceHudAndCheck(x, y);
+        updateRelicRadarPill(state.snapshot);
         ambientAudio.update(
           x,
           y,
@@ -3396,6 +3465,14 @@ $("btn-enter-3d")?.addEventListener("click", async () => {
       onToggleMount: () => {
         const next = activeMount3D === "none" ? "horse" : activeMount3D === "horse" ? "boat" : "none";
         toggleMount3D(next);
+      },
+      onClaimRelicOrToggleMount: () => {
+        if (isRelicClaimable()) {
+          claimDailyRelic3D();
+        } else {
+          const next = activeMount3D === "none" ? "horse" : activeMount3D === "horse" ? "boat" : "none";
+          toggleMount3D(next);
+        }
       },
       onInteract: (action, being) => handle3DInteract(action, being),
     });
@@ -3658,7 +3735,7 @@ $("fp-btn-donate")?.addEventListener("click", async () => {
   }
 });
 
-document.querySelectorAll(".fp-cosmetic-btn").forEach((btn) => {
+document.querySelectorAll(".fp-cosmetic-btn[data-cosmetic]").forEach((btn) => {
   btn.addEventListener("click", async () => {
     const cosmetic = btn.dataset.cosmetic || "none";
     try {
@@ -3672,6 +3749,32 @@ document.querySelectorAll(".fp-cosmetic-btn").forEach((btn) => {
       showToast(err.message, "error");
     }
   });
+});
+
+document.querySelectorAll(".fp-pet-btn").forEach((btn) => {
+  btn.addEventListener("click", async () => {
+    const pet = btn.dataset.pet || "none";
+    try {
+      const res = await apiJson("/api/visitor/cosmetic", {
+        method: "POST",
+        body: JSON.stringify({ visitor_id: myVisitorId, pet }),
+      });
+      world3dInstance?.setPlayerPet?.(pet);
+      if (res?.visitor) update3DGameplayHud(state.snapshot, res.visitor);
+      ambientAudio.playChime("collect");
+      showToast(res?.message || "🐾 Mascota 3D actualizada", "success");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+});
+
+$("hud-3d-relic")?.addEventListener("click", () => {
+  if (isRelicClaimable()) {
+    claimDailyRelic3D();
+  } else {
+    showToast("🏺 Seguí buscando la Reliquia Diaria usando el indicador Frío/Tibio/Caliente", "info");
+  }
 });
 
 document.querySelectorAll(".fp-emote-btn").forEach((btn) => {
@@ -3775,21 +3878,88 @@ $("fp-chat-form")?.addEventListener("submit", async (e) => {
   }
 });
 
-// Controles táctiles D-pad en 3D para celulares
-document.querySelectorAll(".fp-pad-btn").forEach((btn) => {
-  const dir = btn.dataset.dir;
-  const setMove = (on) => {
-    if (!world3dInstance) return;
-    if (dir === "up") world3dInstance.touchMove.y = on ? 1 : 0;
-    if (dir === "down") world3dInstance.touchMove.y = on ? -1 : 0;
-    if (dir === "left") world3dInstance.touchMove.x = on ? -1 : 0;
-    if (dir === "right") world3dInstance.touchMove.x = on ? 1 : 0;
+// Controles Táctiles Pro Móvil (Joystick Virtual + Sprint + Saltar)
+$("world-3d-overlay")?.addEventListener(
+  "touchstart",
+  () => $("world-3d-overlay")?.classList.add("touch-active"),
+  { passive: true, once: true }
+);
+
+(() => {
+  const base = $("fp-joy-base");
+  const knob = $("fp-joy-knob");
+  if (!base || !knob) return;
+  let joyTouchId = null;
+  const maxR = 36;
+
+  const updateJoy = (clientX, clientY) => {
+    const rect = base.getBoundingClientRect();
+    const dx = clientX - (rect.left + rect.width * 0.5);
+    const dy = clientY - (rect.top + rect.height * 0.5);
+    const dist = Math.hypot(dx, dy);
+    const clamped = Math.min(maxR, dist);
+    const nx = dist > 0.01 ? (dx / dist) * (clamped / maxR) : 0;
+    const ny = dist > 0.01 ? (dy / dist) * (clamped / maxR) : 0;
+    knob.style.transform = `translate(${(nx * maxR).toFixed(1)}px, ${(ny * maxR).toFixed(1)}px)`;
+    if (world3dInstance) {
+      world3dInstance.touchMove.x = nx;
+      world3dInstance.touchMove.y = -ny;
+    }
   };
-  btn.addEventListener("touchstart", (e) => { e.preventDefault(); setMove(true); }, { passive: false });
-  btn.addEventListener("touchend", () => setMove(false));
-  btn.addEventListener("mousedown", () => setMove(true));
-  btn.addEventListener("mouseup", () => setMove(false));
-});
+
+  const resetJoy = () => {
+    joyTouchId = null;
+    knob.style.transform = "translate(0px, 0px)";
+    if (world3dInstance) {
+      world3dInstance.touchMove.x = 0;
+      world3dInstance.touchMove.y = 0;
+    }
+  };
+
+  base.addEventListener(
+    "touchstart",
+    (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const t = e.changedTouches[0];
+      if (!t) return;
+      joyTouchId = t.identifier;
+      updateJoy(t.clientX, t.clientY);
+    },
+    { passive: false }
+  );
+  base.addEventListener(
+    "touchmove",
+    (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      for (const t of e.changedTouches) {
+        if (t.identifier === joyTouchId) {
+          updateJoy(t.clientX, t.clientY);
+          break;
+        }
+      }
+    },
+    { passive: false }
+  );
+  base.addEventListener("touchend", (e) => {
+    for (const t of e.changedTouches) {
+      if (t.identifier === joyTouchId) resetJoy();
+    }
+  });
+  base.addEventListener("touchcancel", resetJoy);
+
+  const sprintBtn = $("fp-touch-sprint");
+  if (sprintBtn) {
+    sprintBtn.addEventListener("touchstart", (e) => { e.preventDefault(); e.stopPropagation(); world3dInstance?.setTouchSprint?.(true); }, { passive: false });
+    sprintBtn.addEventListener("touchend", () => world3dInstance?.setTouchSprint?.(false));
+    sprintBtn.addEventListener("touchcancel", () => world3dInstance?.setTouchSprint?.(false));
+  }
+  const jumpBtn = $("fp-touch-jump");
+  if (jumpBtn) {
+    jumpBtn.addEventListener("touchstart", (e) => { e.preventDefault(); e.stopPropagation(); world3dInstance?.triggerJump?.(); }, { passive: false });
+  }
+})();
 
 // --- Boot ---
 refreshAuthStatus();

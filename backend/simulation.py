@@ -31,6 +31,7 @@ from .models import (
     CommunityGoal,
     CreateBeingRequest,
     DISCOVERY_MILESTONES,
+    DailyRelic,
     EcosystemState,
     FRONTIER_ZONE_POOL,
     FactionInfo,
@@ -176,6 +177,7 @@ class WorldSimulation:
             kind=COMMUNITY_GOAL_TEMPLATES[0]["kind"],
             target=int(COMMUNITY_GOAL_TEMPLATES[0]["target"]),
         )
+        self.daily_relic: DailyRelic = DailyRelic()
         self._race_runs: Dict[str, Dict[str, Any]] = {}
         self._note_cooldowns: Dict[str, float] = {}
         self._citizen_social_cooldowns: Dict[str, float] = {}
@@ -211,6 +213,8 @@ class WorldSimulation:
         if not self.load_state_if_exists():
             self._init_starter_world()
         self._ensure_collectibles_and_missions(force=True)
+        if self.daily_relic.x == 0.0 and self.daily_relic.y == 0.0:
+            self._spawn_daily_relic(self.day)
         if not self.civilization.newspapers:
             self._publish_daily_newspaper(self.day, inaugural=True)
 
@@ -870,6 +874,7 @@ class WorldSimulation:
             self.hour -= 24.0
             self.day += 1
             self._publish_daily_newspaper(finished_day)
+            self._spawn_daily_relic(self.day)
             new_season = SEASONS[((self.day - 1) // 3) % len(SEASONS)]
             if new_season != self.civilization.season:
                 self.civilization.season = new_season
@@ -3380,6 +3385,7 @@ class WorldSimulation:
             race=self.race,
             plaza_notes=list(self.plaza_notes),
             community_goal=self.community_goal,
+            daily_relic=self.daily_relic,
         )
 
     def get_ws_signature(self) -> tuple:
@@ -3415,6 +3421,8 @@ class WorldSimulation:
             self.community_goal.id,
             self.community_goal.progress,
             self.community_goal.completed_count,
+            self.daily_relic.day,
+            len(self.daily_relic.found_by),
         )
 
     def get_delta_snapshot(self) -> Dict[str, Any]:
@@ -3455,6 +3463,7 @@ class WorldSimulation:
             "race": self.race.model_dump(),
             "plaza_notes": [n.model_dump() for n in self.plaza_notes],
             "community_goal": self.community_goal.model_dump(),
+            "daily_relic": self.daily_relic.model_dump(),
         }
 
     # ------------------------------------------------------------------
@@ -3575,6 +3584,7 @@ class WorldSimulation:
                 rank=str(prof["rank"]),
                 cosmetic=str(prof["cosmetic"]),
                 mount=str(prof.get("mount", "none")),
+                pet=str(prof.get("pet", "none")),
                 inventory=dict(prof["inventory"]),
                 achievements=list(prof["achievements"]),
                 fish_caught=int(prof["fish_caught"]),
@@ -3641,6 +3651,7 @@ class WorldSimulation:
                 "rank": "Forastero",
                 "cosmetic": "none",
                 "mount": "none",
+                "pet": "none",
                 "inventory": {"fish": 0, "herbs": 0, "wood": 0, "treasures": 0},
                 "mission_progress": {"herbs": 0, "fish": 0, "treasure": 0, "wood": 0, "donate": 0},
                 "achievements": [],
@@ -3669,6 +3680,7 @@ class WorldSimulation:
             vis.rank = str(prof["rank"])
             vis.cosmetic = str(prof["cosmetic"])
             vis.mount = str(prof.get("mount", "none"))
+            vis.pet = str(prof.get("pet", "none"))
             vis.inventory = dict(prof["inventory"])
             vis.achievements = list(prof.get("achievements", []))
             vis.fish_caught = int(prof.get("fish_caught", 0))
@@ -4044,25 +4056,119 @@ class WorldSimulation:
 
         return {"ok": True, "emote": vis.emote, "chat_text": vis.chat_text}
 
-    def visitor_set_cosmetic(self, visitor_id: str, cosmetic: str) -> Dict[str, Any]:
+    def visitor_set_cosmetic(
+        self,
+        visitor_id: str,
+        cosmetic: Optional[str] = None,
+        pet: Optional[str] = None,
+    ) -> Dict[str, Any]:
         thresholds = {"none": 0, "hat": 30, "cape": 80, "aura": 160}
-        clean_c = (cosmetic or "none").strip().lower()
-        if clean_c not in thresholds:
-            return {"ok": False, "message": "Cosmético inválido. Opciones: none, hat, cape, aura."}
+        pet_rules = {
+            "none": (0, 0),
+            "fox": (40, 2),
+            "owl": (90, 4),
+            "wisp": (150, 6),
+        }
 
         vis = self.visitors.get(visitor_id)
         prof = self._get_or_create_visitor_profile(visitor_id, vis.name if vis else "Viajero")
         pts = int(prof["points"])
-        req_pts = thresholds[clean_c]
-        if pts < req_pts:
-            return {
-                "ok": False,
-                "message": f"Necesitás {req_pts} puntos para desbloquear '{clean_c}' (tenés {pts}).",
-            }
+        ach_count = len(prof.get("achievements", []))
 
-        prof["cosmetic"] = clean_c
+        if cosmetic is not None:
+            clean_c = cosmetic.strip().lower()
+            if clean_c not in thresholds:
+                return {"ok": False, "message": "Cosmético inválido. Opciones: none, hat, cape, aura."}
+            req_pts = thresholds[clean_c]
+            if pts < req_pts:
+                return {
+                    "ok": False,
+                    "message": f"Necesitás {req_pts} puntos para desbloquear '{clean_c}' (tenés {pts}).",
+                }
+            prof["cosmetic"] = clean_c
+
+        if pet is not None:
+            clean_p = pet.strip().lower()
+            if clean_p not in pet_rules:
+                raise ValueError("Mascota inválida. Opciones: none, fox, owl, wisp.")
+            req_p_pts, req_achs = pet_rules[clean_p]
+            if clean_p != "none" and not (pts >= req_p_pts or ach_count >= req_achs):
+                raise ValueError(
+                    f"Para desbloquear la mascota '{clean_p}' necesitás {req_p_pts} puntos o {req_achs} medallas (tenés {pts} pts y {ach_count} medallas)."
+                )
+            prof["pet"] = clean_p
+
         self._sync_profile_to_presence(visitor_id)
-        return {"ok": True, "cosmetic": clean_c, "points": pts, "rank": prof["rank"]}
+        return {
+            "ok": True,
+            "cosmetic": str(prof["cosmetic"]),
+            "pet": str(prof.get("pet", "none")),
+            "points": pts,
+            "rank": prof["rank"],
+        }
+
+    # ------------------------------------------------------------------
+    # Fase 8: Reliquia Oculta Diaria (0 tokens IA)
+    # ------------------------------------------------------------------
+    def _spawn_daily_relic(self, day: int) -> DailyRelic:
+        relic_names = (
+            "Amuleto del Alba",
+            "Brújula de los Ancestros",
+            "Cristal de la Gran Laguna",
+            "Corona de Roble",
+            "Estrella de Barro",
+        )
+        rx = round(random.uniform(self.world_width * 0.15, self.world_width * 0.85), 1)
+        ry = round(random.uniform(self.world_height * 0.15, self.world_height * 0.85), 1)
+        name = relic_names[(max(1, int(day)) - 1) % len(relic_names)]
+        self.daily_relic = DailyRelic(day=int(day), x=rx, y=ry, name=name, found_by=[])
+        return self.daily_relic
+
+    def claim_daily_relic(self, visitor_id: str) -> Dict[str, Any]:
+        vid = (visitor_id or "").strip()[:64]
+        if self.daily_relic.x == 0.0 and self.daily_relic.y == 0.0:
+            self._spawn_daily_relic(self.day)
+
+        if vid in self.daily_relic.found_by:
+            raise ValueError("Ya encontraste la reliquia de hoy.")
+
+        vis = self.visitors.get(vid)
+        if vis is None:
+            raise ValueError("Acercate más para desenterrar la reliquia.")
+        dist = math.hypot(vis.x - self.daily_relic.x, vis.y - self.daily_relic.y)
+        if dist > 75.0:
+            raise ValueError("Acercate más para desenterrar la reliquia.")
+
+        if len(self.daily_relic.found_by) < 100:
+            self.daily_relic.found_by.append(vid)
+
+        prof = self._get_or_create_visitor_profile(vid, vis.name)
+        prof["points"] = int(prof["points"]) + 50
+        prof["rank"] = self._rank_for_points(int(prof["points"]))
+        self._sync_profile_to_presence(vid)
+
+        self._add_feed(
+            f"🏺 ¡{prof['name']} descubrió la Reliquia del Día: {self.daily_relic.name}! (+50 pts)",
+            kind="world",
+        )
+        public_profile = {
+            "visitor_id": prof["visitor_id"],
+            "name": prof["name"],
+            "points": prof["points"],
+            "rank": prof["rank"],
+            "cosmetic": prof["cosmetic"],
+            "mount": prof.get("mount", "none"),
+            "pet": prof.get("pet", "none"),
+            "inventory": dict(prof["inventory"]),
+            "achievements": list(prof.get("achievements", [])),
+        }
+        return {
+            "ok": True,
+            "relic_name": self.daily_relic.name,
+            "points_awarded": 50,
+            "profile": public_profile,
+            "daily_relic": self.daily_relic.model_dump(),
+        }
 
     def visitor_set_mount(self, visitor_id: str, mount: str) -> Dict[str, Any]:
         clean_m = (mount or "none").strip().lower()
@@ -4671,6 +4777,7 @@ class WorldSimulation:
             "race": self.race.model_dump(),
             "plaza_notes": [n.model_dump() for n in self.plaza_notes],
             "community_goal": self.community_goal.model_dump(),
+            "daily_relic": self.daily_relic.model_dump(),
         }
         target.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         if not silent:
@@ -4745,6 +4852,10 @@ class WorldSimulation:
                     kind=COMMUNITY_GOAL_TEMPLATES[0]["kind"],
                     target=int(COMMUNITY_GOAL_TEMPLATES[0]["target"]),
                 )
+            if "daily_relic" in raw and isinstance(raw["daily_relic"], dict):
+                self.daily_relic = DailyRelic.model_validate(raw["daily_relic"])
+            else:
+                self._spawn_daily_relic(self.day)
             if not self.beings:
                 return False
             self._add_feed("📂 Mundo restaurado desde el último guardado.", kind="world")

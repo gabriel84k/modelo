@@ -3236,3 +3236,82 @@ body.guest-mode a[href*="/api/civilization/export-wisdom"] {
   padding: 5px 10px;
   z-index: 917;
 }
+
+/* === Phase 8: Daily Relic Radar Pill & Mobile Touch Pro Controls === */
+.fp-relic-pill {
+  cursor: pointer;
+  border-color: rgba(250, 204, 21, 0.42);
+  transition: transform 0.15s, box-shadow 0.15s, border-color 0.15s;
+}
+.fp-relic-pill.ready {
+  background: linear-gradient(135deg, rgba(202, 138, 4, 0.92), rgba(161, 98, 7, 0.94));
+  border-color: #fef08a;
+  color: #fff;
+  font-weight: 700;
+  box-shadow: 0 0 18px rgba(250, 204, 21, 0.55);
+}
+.fp-touch-controls {
+  display: none;
+  position: absolute;
+  inset: auto 0 0 0;
+  pointer-events: none;
+  z-index: 918;
+}
+@media (pointer: coarse) {
+  .fp-touch-controls {
+    display: block;
+  }
+}
+.world-3d-overlay.touch-active .fp-touch-controls {
+  display: block;
+}
+.fp-joy-base {
+  position: absolute;
+  bottom: 24px;
+  left: 20px;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.52);
+  border: 2px solid rgba(148, 163, 184, 0.42);
+  backdrop-filter: blur(6px);
+  pointer-events: auto;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.fp-joy-knob {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgba(56, 189, 248, 0.78);
+  border: 2px solid rgba(224, 242, 254, 0.9);
+  box-shadow: 0 4px 14px rgba(14, 165, 233, 0.45);
+  pointer-events: none;
+  transform: translate(0px, 0px);
+}
+.fp-touch-actions {
+  position: absolute;
+  bottom: 74px;
+  right: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: auto;
+}
+.fp-touch-btn {
+  background: rgba(15, 23, 42, 0.76);
+  border: 1px solid rgba(148, 163, 184, 0.42);
+  color: #f8fafc;
+  border-radius: 999px;
+  padding: 9px 14px;
+  font-size: 12.5px;
+  font-weight: 700;
+  touch-action: none;
+  user-select: none;
+}
+.fp-touch-btn:active {
+  background: rgba(14, 116, 144, 0.9);
+  border-color: #38bdf8;
+}

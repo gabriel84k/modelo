@@ -587,6 +587,14 @@ export class World3DMode {
     this._fpsLastAt = 0;
     this._fpsBadgeEl = null;
     this._qualityLevel = "high";
+    this._playerPetKind = "none";
+    this._playerPetGroup = null;
+    this._relicMesh = null;
+    this._relicOrb = null;
+    this._relicRing = null;
+    this._touchSprint = false;
+    this._jumpOffset = 0;
+    this._jumpVel = 0;
 
     // Dynamic world elements (animated each frame)
     this.waterShaderMats = [];
@@ -714,6 +722,14 @@ export class World3DMode {
     this._lanternLight = null;
     this._lanternGroup = null;
     this._fpsBadgeEl = null;
+    this._playerPetKind = "none";
+    this._playerPetGroup = null;
+    this._relicMesh = null;
+    this._relicOrb = null;
+    this._relicRing = null;
+    this._touchSprint = false;
+    this._jumpOffset = 0;
+    this._jumpVel = 0;
     this.staticSignature = "";
     this._terrainMeta = null;
     this._bridges = [];
@@ -1273,6 +1289,79 @@ export class World3DMode {
 
   getStamina() {
     return this._stamina;
+  }
+
+  setTouchSprint(on) {
+    this._touchSprint = Boolean(on);
+  }
+
+  triggerJump() {
+    if (this._jumpOffset <= 0.01 && this._jumpVel <= 0) {
+      this._jumpVel = 7.4;
+    }
+  }
+
+  setPlayerPet(kind) {
+    const k = kind === "fox" || kind === "owl" || kind === "wisp" ? kind : "none";
+    this._playerPetKind = k;
+    if (!this._playerPetGroup) return;
+    const subs = this._playerPetGroup.userData.pets;
+    if (subs) {
+      subs.fox.visible = k === "fox";
+      subs.owl.visible = k === "owl";
+      subs.wisp.visible = k === "wisp";
+    }
+    this._playerPetGroup.visible = k !== "none";
+  }
+
+  _createPetMesh(kind) {
+    const g = new THREE.Group();
+    if (kind === "fox") {
+      const body = new THREE.Mesh(this.sharedGeos.capsuleBody, this.sharedMats.foxFur);
+      body.rotation.x = Math.PI / 2;
+      body.scale.set(0.45, 0.55, 0.42);
+      body.position.y = 0.42;
+      const head = new THREE.Mesh(this.sharedGeos.lowSphere, this.sharedMats.foxFur);
+      head.scale.set(0.20, 0.18, 0.28);
+      head.position.set(0, 0.62, 0.52);
+      const snout = new THREE.Mesh(this.sharedGeos.lowSphere, this.sharedMats.woolWhite);
+      snout.scale.set(0.11, 0.09, 0.14);
+      snout.position.set(0, 0.58, 0.72);
+      const tail = new THREE.Mesh(this.sharedGeos.capsuleLimb, this.sharedMats.foxFur);
+      tail.scale.set(0.8, 0.65, 0.8);
+      tail.rotation.x = -1.1;
+      tail.position.set(0, 0.48, -0.62);
+      const tip = new THREE.Mesh(this.sharedGeos.lowSphere, this.sharedMats.woolWhite);
+      tip.scale.setScalar(0.11);
+      tip.position.set(0, 0.58, -0.92);
+      g.add(body, head, snout, tail, tip);
+    } else if (kind === "owl") {
+      const body = new THREE.Mesh(this.sharedGeos.lowSphere, this.sharedMats.horseFur);
+      body.scale.set(0.26, 0.34, 0.26);
+      const belly = new THREE.Mesh(this.sharedGeos.lowSphere, this.sharedMats.plasterWarm);
+      belly.scale.set(0.18, 0.24, 0.16);
+      belly.position.set(0, -0.02, 0.16);
+      const beak = new THREE.Mesh(this.sharedGeos.pineTier, this.sharedMats.gold);
+      beak.rotation.x = Math.PI / 2;
+      beak.scale.set(0.06, 0.09, 0.06);
+      beak.position.set(0, 0.14, 0.26);
+      const wingL = new THREE.Mesh(this.sharedGeos.lowSphere, this.sharedMats.horseFur);
+      wingL.scale.set(0.36, 0.06, 0.18);
+      wingL.position.set(-0.36, 0.04, 0);
+      const wingR = wingL.clone();
+      wingR.position.x = 0.36;
+      g.add(body, belly, beak, wingL, wingR);
+      g.userData.wings = [wingL, wingR];
+    } else {
+      // wisp: glowing golden-cyan floating crystal/orb
+      const core = new THREE.Mesh(this.sharedGeos.foliageLobe, this.sharedMats.goldGlow);
+      core.scale.setScalar(0.24);
+      const halo = new THREE.Mesh(this.sharedGeos.ringHalo, this.sharedMats.waterRing);
+      halo.scale.setScalar(0.38);
+      g.add(core, halo);
+      g.userData.halo = halo;
+    }
+    return g;
   }
 
   triggerFireworks() {
@@ -1887,6 +1976,39 @@ export class World3DMode {
     this._fireworksPoints.frustumCulled = false;
     this._fireworksPoints.visible = false;
     this.scene.add(this._fireworksPoints);
+
+    // Pre-allocated Player Companion Pet Group (hidden when pet === "none")
+    const playerPet = new THREE.Group();
+    const pFox = this._createPetMesh("fox");
+    const pOwl = this._createPetMesh("owl");
+    const pWisp = this._createPetMesh("wisp");
+    pFox.visible = false;
+    pOwl.visible = false;
+    pWisp.visible = false;
+    playerPet.add(pFox, pOwl, pWisp);
+    playerPet.userData.pets = { fox: pFox, owl: pOwl, wisp: pWisp };
+    playerPet.visible = false;
+    this.scene.add(playerPet);
+    this._playerPetGroup = playerPet;
+
+    // Pre-allocated Reusable Daily Hidden Relic Pedestal & Glowing Orb
+    const relicGrp = new THREE.Group();
+    const rPed = new THREE.Mesh(this.sharedGeos.unitCyl, this.sharedMats.stoneLight);
+    rPed.scale.set(0.75, 0.85, 0.75);
+    rPed.position.y = 0.42;
+    const rOrb = new THREE.Mesh(this.sharedGeos.lowSphere, this.sharedMats.goldGlow);
+    rOrb.scale.setScalar(0.46);
+    rOrb.position.y = 1.55;
+    const rRing = new THREE.Mesh(this.sharedGeos.ringHalo, this.sharedMats.auraRing);
+    rRing.rotation.x = Math.PI / 2;
+    rRing.scale.setScalar(0.95);
+    rRing.position.y = 1.55;
+    relicGrp.add(rPed, rOrb, rRing);
+    relicGrp.visible = false;
+    this.scene.add(relicGrp);
+    this._relicMesh = relicGrp;
+    this._relicOrb = rOrb;
+    this._relicRing = rRing;
 
     // 3D Moon
     this.moonMesh = new THREE.Group();
@@ -4175,6 +4297,19 @@ export class World3DMode {
         this.visitorStructureMeshes.delete(id);
       }
     }
+
+    // Sync Daily Hidden Relic pedestal/orb
+    if (this._relicMesh) {
+      const rel = snapshot.daily_relic;
+      const found = Array.isArray(rel?.found_by) && rel.found_by.includes(this.selfVisitorId);
+      if (rel && rel.x != null && rel.y != null && !found) {
+        const ry = this.getWalkableHeight(rel.x, rel.y);
+        this._relicMesh.position.set(rel.x * WORLD_TO_3D, ry, rel.y * WORLD_TO_3D);
+        this._relicMesh.visible = true;
+      } else {
+        this._relicMesh.visible = false;
+      }
+    }
   }
 
   _createVisitorStructureMesh(s) {
@@ -4440,6 +4575,22 @@ export class World3DMode {
     group.userData.avatarBody = avatarBody;
     group.userData.mounts = { horseMount, boatMount };
     group.userData.cosmetics = { hatGroup, capeMesh, auraRing };
+
+    // Companion Pets for other visitors (shared geometries/materials, toggled via .visible)
+    const vPetRoot = new THREE.Group();
+    vPetRoot.position.set(-1.35, 0, 0.55);
+    const vFox = this._createPetMesh("fox");
+    const vOwl = this._createPetMesh("owl");
+    vOwl.position.y = 2.45;
+    const vWisp = this._createPetMesh("wisp");
+    vWisp.position.y = 2.15;
+    vFox.visible = false;
+    vOwl.visible = false;
+    vWisp.visible = false;
+    vPetRoot.add(vFox, vOwl, vWisp);
+    group.add(vPetRoot);
+    group.userData.pets = { root: vPetRoot, fox: vFox, owl: vOwl, wisp: vWisp };
+
     group.userData.bubbleSprite = null;
     group.userData.lastBubbleText = "";
     this._syncVisitorCosmeticAndBubble(group, vis);
@@ -4453,6 +4604,14 @@ export class World3DMode {
       cos.hatGroup.visible = activeCos === "hat";
       cos.capeMesh.visible = activeCos === "cape";
       cos.auraRing.visible = activeCos === "aura";
+    }
+
+    const pets = mesh.userData.pets;
+    if (pets) {
+      const p = vis.pet || "none";
+      pets.fox.visible = p === "fox";
+      pets.owl.visible = p === "owl";
+      pets.wisp.visible = p === "wisp";
     }
 
     const mounts = mesh.userData.mounts;
@@ -4629,7 +4788,7 @@ export class World3DMode {
       strafe += this.touchMove.x;
 
       if (forward !== 0 || strafe !== 0) {
-        const wantsSprint = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
+        const wantsSprint = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") || this._touchSprint;
         if (wantsSprint && this._stamina > 0.05) {
           this._sprinting = true;
           sprint = 1.45;
@@ -4845,8 +5004,18 @@ export class World3DMode {
       this.skyDome.position.set(player3X, this._smoothEyeY, player3Z);
     }
 
-    // 5. Position camera on sculpted terrain / bridges with smooth head-bob
-    this.camera.position.set(player3X, this._smoothEyeY + headBobOffset, player3Z);
+    // Lightweight jump arc physics
+    if (this._jumpOffset > 0 || this._jumpVel > 0) {
+      this._jumpOffset += this._jumpVel * dt;
+      this._jumpVel -= 18.0 * dt;
+      if (this._jumpOffset <= 0) {
+        this._jumpOffset = 0;
+        this._jumpVel = 0;
+      }
+    }
+
+    // 5. Position camera on sculpted terrain / bridges with smooth head-bob & jump
+    this.camera.position.set(player3X, this._smoothEyeY + headBobOffset + this._jumpOffset, player3Z);
     this.camera.rotation.order = "YXZ";
     this.camera.rotation.y = this.yaw;
     this.camera.rotation.x = this.pitch;
@@ -4881,6 +5050,55 @@ export class World3DMode {
       if (aura && aura.visible) {
         aura.rotation.z = this.elapsed * 1.4;
         aura.position.y = 0.28 + Math.sin(this.elapsed * 2.8) * 0.10;
+      }
+      const vPets = mesh.userData.pets;
+      if (vPets) {
+        if (vPets.owl.visible) vPets.owl.position.y = 2.45 + Math.sin(this.elapsed * 3.4) * 0.22;
+        if (vPets.wisp.visible) {
+          vPets.wisp.position.y = 2.15 + Math.sin(this.elapsed * 4.0) * 0.25;
+          vPets.wisp.rotation.y = this.elapsed * 2.2;
+        }
+      }
+    }
+
+    // Local Player Companion Pet following smoothly ahead-left
+    if (this._playerPetGroup && this._playerPetGroup.visible) {
+      const fwdX = -Math.sin(this.yaw);
+      const fwdZ = -Math.cos(this.yaw);
+      const leftX = -Math.cos(this.yaw);
+      const leftZ = Math.sin(this.yaw);
+      const targetPX = player3X + fwdX * 2.4 + leftX * 1.9;
+      const targetPZ = player3Z + fwdZ * 2.4 + leftZ * 1.9;
+      this._playerPetGroup.position.x += (targetPX - this._playerPetGroup.position.x) * Math.min(1, dt * 6);
+      this._playerPetGroup.position.z += (targetPZ - this._playerPetGroup.position.z) * Math.min(1, dt * 6);
+      const petBaseY = this.getWalkableHeight(this._playerPetGroup.position.x / WORLD_TO_3D, this._playerPetGroup.position.z / WORLD_TO_3D);
+      const pk = this._playerPetKind;
+      if (pk === "fox") {
+        const trot = moving ? Math.abs(Math.sin(this.walkPhase * 1.3)) * 0.18 : 0;
+        this._playerPetGroup.position.y += (petBaseY + trot - this._playerPetGroup.position.y) * Math.min(1, dt * 12);
+        this._playerPetGroup.rotation.y = this.yaw + Math.PI;
+      } else if (pk === "owl") {
+        const ty = petBaseY + 2.45 + Math.sin(this.elapsed * 3.6) * 0.25;
+        this._playerPetGroup.position.y += (ty - this._playerPetGroup.position.y) * Math.min(1, dt * 8);
+        this._playerPetGroup.rotation.y = this.yaw + Math.PI;
+      } else if (pk === "wisp") {
+        const orbit = this.elapsed * 1.8;
+        this._playerPetGroup.position.x = player3X + Math.cos(orbit) * 2.1;
+        this._playerPetGroup.position.z = player3Z + Math.sin(orbit) * 2.1;
+        this._playerPetGroup.position.y = petBaseY + 2.1 + Math.sin(this.elapsed * 4.2) * 0.28;
+        this._playerPetGroup.rotation.y = this.elapsed * 2.5;
+      }
+    }
+
+    // Daily Hidden Relic orb gentle rotation & pulse
+    if (this._relicMesh && this._relicMesh.visible) {
+      if (this._relicOrb) {
+        this._relicOrb.position.y = 1.55 + Math.sin(this.elapsed * 3.0) * 0.16;
+        this._relicOrb.rotation.y = this.elapsed * 1.6;
+      }
+      if (this._relicRing) {
+        this._relicRing.rotation.z = this.elapsed * 1.8;
+        this._relicRing.scale.setScalar(0.95 + Math.sin(this.elapsed * 3.5) * 0.08);
       }
     }
 
@@ -5051,7 +5269,13 @@ export class World3DMode {
         if (document.pointerLockElement) document.exitPointerLock?.();
         this.callbacks.onOpenVisitorChat?.();
       } else if (e.code === "KeyR") {
-        this.callbacks.onToggleMount?.();
+        if (this.callbacks.onClaimRelicOrToggleMount) {
+          this.callbacks.onClaimRelicOrToggleMount();
+        } else {
+          this.callbacks.onToggleMount?.();
+        }
+      } else if (e.code === "Space") {
+        this.triggerJump();
       }
     };
     this._onKeyUp = (e) => this.keys.delete(e.code);

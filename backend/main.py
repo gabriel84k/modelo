@@ -53,6 +53,7 @@ from .models import (
     VisitorProfileUpdateRequest,
     VisitorRaceCheckpointRequest,
     VisitorRaceStartRequest,
+    VisitorRelicClaimRequest,
     VisitorSocialCitizenRequest,
     VoteRequest,
     WorldEventRequest,
@@ -509,7 +510,10 @@ async def send_visitor_emote(req: VisitorEmoteRequest) -> Dict[str, Any]:
 
 @app.post("/api/visitor/cosmetic")
 async def equip_visitor_cosmetic(req: VisitorCosmeticRequest) -> Dict[str, Any]:
-    return simulation.visitor_set_cosmetic(req.visitor_id, req.cosmetic)
+    try:
+        return simulation.visitor_set_cosmetic(req.visitor_id, req.cosmetic, req.pet)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/api/visitor/mount")
@@ -572,6 +576,14 @@ async def unlock_visitor_achievement_endpoint(req: VisitorAchievementRequest) ->
 async def visitor_social_citizen_endpoint(req: VisitorSocialCitizenRequest) -> Dict[str, Any]:
     try:
         return simulation.visitor_socialize_citizen(req.visitor_id, req.being_id, req.action)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/visitor/relic/claim")
+async def claim_daily_relic_endpoint(req: VisitorRelicClaimRequest) -> Dict[str, Any]:
+    try:
+        return simulation.claim_daily_relic(req.visitor_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

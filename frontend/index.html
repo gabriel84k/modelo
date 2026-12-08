@@ -783,6 +783,7 @@
           <span id="hud-3d-goal-text">🔥 Meta · 0/6</span>
           <span class="fp-goal-track"><span id="hud-3d-goal-fill" class="fp-goal-fill"></span></span>
         </div>
+        <button type="button" class="fp-pill fp-relic-pill hidden" id="hud-3d-relic" title="Radar de Reliquia Diaria">🏺 Reliquia: ❄️ Frío</button>
       </div>
       <div class="fp-hud-right">
         <span id="fp-fps-badge" class="fp-fps-badge" title="Rendimiento 3D en vivo">60 FPS</span>
@@ -868,6 +869,15 @@
           <button type="button" class="fp-cosmetic-btn" data-cosmetic="hat">👒 Sombrero (30 pts)</button>
           <button type="button" class="fp-cosmetic-btn" data-cosmetic="cape">🦸 Capa (80 pts)</button>
           <button type="button" class="fp-cosmetic-btn" data-cosmetic="aura">✨ Aura (160 pts)</button>
+        </div>
+      </div>
+      <div class="fp-drawer-section">
+        <div class="fp-drawer-title">🐾 Mascota 3D</div>
+        <div id="fp-pets-grid" class="fp-cosmetics-grid">
+          <button type="button" class="fp-cosmetic-btn fp-pet-btn active" data-pet="none">Ninguna</button>
+          <button type="button" class="fp-cosmetic-btn fp-pet-btn" data-pet="fox">🦊 Zorro (40 pts)</button>
+          <button type="button" class="fp-cosmetic-btn fp-pet-btn" data-pet="owl">🦉 Búho (90 pts)</button>
+          <button type="button" class="fp-cosmetic-btn fp-pet-btn" data-pet="wisp">✨ Espíritu (150 pts)</button>
         </div>
       </div>
       <div class="fp-drawer-section">
@@ -981,13 +991,14 @@
       <div id="fp-stamina-fill" class="fp-stamina-fill"></div>
     </div>
 
-    <!-- Controles táctiles D-pad para celulares -->
-    <div class="fp-mobile-pad">
-      <button type="button" class="fp-pad-btn" data-dir="up">▲</button>
-      <div class="fp-pad-row">
-        <button type="button" class="fp-pad-btn" data-dir="left">◀</button>
-        <button type="button" class="fp-pad-btn" data-dir="down">▼</button>
-        <button type="button" class="fp-pad-btn" data-dir="right">▶</button>
+    <!-- Controles Táctiles Pro Móvil (Joystick Virtual + Correr + Saltar) -->
+    <div id="fp-touch-controls" class="fp-touch-controls">
+      <div id="fp-joy-base" class="fp-joy-base" aria-label="Joystick de movimiento">
+        <div id="fp-joy-knob" class="fp-joy-knob"></div>
+      </div>
+      <div class="fp-touch-actions">
+        <button type="button" id="fp-touch-sprint" class="fp-touch-btn">⚡ Correr</button>
+        <button type="button" id="fp-touch-jump" class="fp-touch-btn">⬆️ Saltar</button>
       </div>
     </div>
   </div>

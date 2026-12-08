@@ -661,6 +661,7 @@ class VisitorPresence(BaseModel):
     emote: str = ""
     emote_ttl: float = 0.0
     mount: str = "none"  # "none" | "horse" | "boat"
+    pet: str = "none"  # "none" | "fox" | "owl" | "wisp"
     achievements: List[str] = Field(default_factory=list)
     fish_caught: int = 0
     total_collected: int = 0
@@ -724,7 +725,20 @@ class VisitorEmoteRequest(BaseModel):
 
 class VisitorCosmeticRequest(BaseModel):
     visitor_id: str = Field(..., min_length=4, max_length=36)
-    cosmetic: str = Field(..., min_length=1, max_length=16)  # "none" | "hat" | "cape" | "aura"
+    cosmetic: Optional[str] = Field(default=None, max_length=16)  # "none" | "hat" | "cape" | "aura"
+    pet: Optional[str] = Field(default=None, max_length=16)  # "none" | "fox" | "owl" | "wisp"
+
+
+class DailyRelic(BaseModel):
+    day: int = 1
+    x: float = 0.0
+    y: float = 0.0
+    name: str = "Amuleto del Alba"
+    found_by: List[str] = Field(default_factory=list)
+
+
+class VisitorRelicClaimRequest(BaseModel):
+    visitor_id: str = Field(..., min_length=1, max_length=64)
 
 
 class VisitorStructure(BaseModel):
@@ -849,6 +863,7 @@ class WorldSnapshot(BaseModel):
             target=6,
         )
     )
+    daily_relic: DailyRelic = Field(default_factory=DailyRelic)
 
 
 DISCOVERY_MILESTONES: List[tuple[float, str]] = [
