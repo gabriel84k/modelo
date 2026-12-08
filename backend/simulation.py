@@ -43,6 +43,7 @@ from .models import (
     Relationship,
     SEASONS,
     STARTER_PROFILES,
+    VisitorPresence,
     VisitorState,
     VoteRecord,
     WORLD_HEIGHT,
@@ -132,6 +133,9 @@ class WorldSimulation:
         self.feed: List[FeedItem] = []
         self.civilization: CivilizationState = self._initial_civilization()
         self.visitor: VisitorState = VisitorState()
+        self.visitors: Dict[str, VisitorPresence] = {}
+        self._visitor_last_seen: Dict[str, float] = {}
+        self._visitor_seq: int = 0
         self.plugin_engine: PluginEngine = PluginEngine(PROJECT_ROOT)
 
         self._running: bool = False
@@ -789,6 +793,8 @@ class WorldSimulation:
                 being.speech_ttl = max(0.0, being.speech_ttl - dt)
                 if being.speech_ttl == 0.0:
                     being.speech = ""
+
+        self._prune_stale_visitors(now)
 
         if self.paused:
             return
@@ -3255,6 +3261,7 @@ class WorldSimulation:
             ai_config=self.ai.get_public_config(),
             civilization=self.civilization,
             visitor=self.visitor,
+            visitors=list(self.visitors.values()),
         )
 
     def get_ws_signature(self) -> tuple:
@@ -3278,6 +3285,7 @@ class WorldSimulation:
             len(civ.votes),
             len(civ.deceased),
             sum(len(b.chat_history) for b in self.beings.values()),
+            len(self.visitors),
         )
 
     def get_delta_snapshot(self) -> Dict[str, Any]:
@@ -3312,7 +3320,87 @@ class WorldSimulation:
             ],
             "wildlife": [w.model_dump() for w in self.civilization.ecosystem.wildlife],
             "visitor": self.visitor.model_dump(),
+            "visitors": [v.model_dump() for v in self.visitors.values()],
         }
+
+    # ------------------------------------------------------------------
+    # Presencia Multi-Visitante 3D (Admin + Invitados en tiempo real)
+    # ------------------------------------------------------------------
+    def _prune_stale_visitors(self, now: float) -> None:
+        if not self._visitor_last_seen:
+            return
+        stale = [vid for vid, ts in self._visitor_last_seen.items() if (now - ts) > 12.0]
+        for vid in stale:
+            self._visitor_last_seen.pop(vid, None)
+            self.visitors.pop(vid, None)
+
+    def update_visitor_presence(
+        self,
+        visitor_id: str,
+        active: bool = True,
+        x: Optional[float] = None,
+        y: Optional[float] = None,
+        yaw: Optional[float] = None,
+        name: Optional[str] = None,
+        is_admin: bool = False,
+    ) -> List[VisitorPresence]:
+        vid = (visitor_id or "").strip()[:36]
+        if not vid:
+            return list(self.visitors.values())
+
+        if not active:
+            self.visitors.pop(vid, None)
+            self._visitor_last_seen.pop(vid, None)
+            if is_admin:
+                self.visitor.active = False
+            return list(self.visitors.values())
+
+        now = time.monotonic()
+        self._prune_stale_visitors(now)
+
+        palette = ("#38bdf8", "#a78bfa", "#f472b6", "#34d399", "#fb923c", "#facc15", "#22d3ee")
+        existing = self.visitors.get(vid)
+
+        if existing is None:
+            if len(self.visitors) >= 50:
+                return list(self.visitors.values())
+            self._visitor_seq += 1
+            clean_name = (name or "").strip()[:28] or ("Admin" if is_admin else f"Viajero {self._visitor_seq}")
+            color = "#f59e0b" if is_admin else palette[(self._visitor_seq - 1) % len(palette)]
+            existing = VisitorPresence(
+                id=vid,
+                name=clean_name,
+                x=600.0,
+                y=400.0,
+                yaw=0.0,
+                is_admin=is_admin,
+                color=color,
+            )
+            self.visitors[vid] = existing
+        else:
+            existing.is_admin = is_admin
+            if is_admin:
+                existing.color = "#f59e0b"
+            if name is not None and name.strip():
+                existing.name = name.strip()[:28]
+
+        if x is not None:
+            existing.x = round(_clamp(float(x), 30.0, self.world_width - 30.0), 1)
+        if y is not None:
+            existing.y = round(_clamp(float(y), 30.0, self.world_height - 30.0), 1)
+        if yaw is not None:
+            existing.yaw = round(float(yaw), 3)
+
+        self._visitor_last_seen[vid] = now
+
+        if is_admin:
+            self.visitor.active = True
+            self.visitor.x = existing.x
+            self.visitor.y = existing.y
+            if name is not None and name.strip():
+                self.visitor.name = existing.name
+
+        return list(self.visitors.values())
 
     # ------------------------------------------------------------------
     # Viajero 3D, Karma, Ayuntamiento y Guardia del Pueblo

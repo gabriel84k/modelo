@@ -403,6 +403,9 @@ function applySnapshot(snap) {
       cur.visitor = snap.visitor;
       update3DHudFromVisitor(cur.visitor);
     }
+    if (Array.isArray(snap.visitors)) {
+      cur.visitors = snap.visitors;
+    }
     renderer.setSnapshot(cur);
     world3dInstance?.updateSnapshot(cur);
     els.worldDay.textContent = `Día ${cur.day ?? 1}`;
@@ -2671,9 +2674,29 @@ $("auth-login-form")?.addEventListener("submit", async (e) => {
   }
 });
 
-// --- Modo 3D Primera Persona (Three.js) + Karma / Guardias ---
+// --- Modo 3D Primera Persona (Three.js) + Karma / Guardias + Multi-Visitante ---
 let world3dInstance = null;
 let fpChatTarget = null;
+const myVisitorId =
+  sessionStorage.getItem("vida_visitor_id") ||
+  (() => {
+    const id = "v_" + Math.random().toString(36).slice(2, 10);
+    sessionStorage.setItem("vida_visitor_id", id);
+    return id;
+  })();
+
+function sendVisitorPresence(active, x = null, y = null, yaw = null) {
+  const payload = { visitor_id: myVisitorId, active };
+  if (x !== null) payload.x = x;
+  if (y !== null) payload.y = y;
+  if (yaw !== null) payload.yaw = yaw;
+  fetch("/api/visitor/presence", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }).catch(() => {});
+}
 
 function update3DHudFromVisitor(v) {
   if (!v) return;
@@ -2732,24 +2755,11 @@ $("btn-enter-3d")?.addEventListener("click", async () => {
   try {
     const mod = await import("/static/world3d.js");
     overlay.classList.remove("hidden");
-    // Registrar posición del viajero solo si es Admin (los invitados igual pueden recorrer en 3D)
-    if (authState.is_admin) {
-      fetch("/api/visitor/state", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ active: true }),
-      }).catch(() => {});
-    }
+    sendVisitorPresence(true);
     world3dInstance = new mod.World3DMode(host, {
-      onSyncPos: (x, y) => {
-        if (!authState.is_admin) return;
-        fetch("/api/visitor/state", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ active: true, x, y }),
-        }).catch(() => {});
+      selfVisitorId: myVisitorId,
+      onSyncPos: (x, y, yaw) => {
+        sendVisitorPresence(true, x, y, yaw);
       },
       onNearestChange: (being) => {
         const bar = $("fp-interact-bar");
@@ -2780,7 +2790,7 @@ $("btn-exit-3d")?.addEventListener("click", async () => {
   world3dInstance?.stop();
   world3dInstance = null;
   fpChatTarget = null;
-  apiJson("/api/visitor/state", { method: "POST", body: JSON.stringify({ active: false }) }).catch(() => {});
+  sendVisitorPresence(false);
 });
 
 $("fp-btn-talk")?.addEventListener("click", () => handle3DInteract("talk", world3dInstance?.nearestBeing));

@@ -41,6 +41,7 @@ from .models import (
     TogglePluginRequest,
     VisitorInteractRequest,
     VisitorMoveRequest,
+    VisitorPresenceRequest,
     VoteRequest,
     WorldEventRequest,
     WorldSnapshot,
@@ -453,6 +454,21 @@ async def evolve_world_style(req: EvolveStyleRequest = EvolveStyleRequest()) -> 
 @app.post("/api/world/reset-style", dependencies=[Depends(require_admin)])
 async def reset_world_style() -> Dict[str, Any]:
     return simulation.reset_world_style()
+
+
+@app.post("/api/visitor/presence")
+async def update_visitor_presence(req: VisitorPresenceRequest, request: Request) -> Dict[str, Any]:
+    is_admin = is_admin_request(request)
+    visitors = simulation.update_visitor_presence(
+        visitor_id=req.visitor_id,
+        active=req.active,
+        x=req.x,
+        y=req.y,
+        yaw=req.yaw,
+        name=req.name,
+        is_admin=is_admin,
+    )
+    return {"ok": True, "count": len(visitors)}
 
 
 @app.post("/api/visitor/state", dependencies=[Depends(require_admin)])

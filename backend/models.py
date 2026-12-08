@@ -628,6 +628,25 @@ class VisitorInteractRequest(BaseModel):
     action: str = Field(..., max_length=20)  # "gift" | "heal" | "harm"
 
 
+class VisitorPresence(BaseModel):
+    id: str
+    name: str = "Viajero"
+    x: float = 600.0
+    y: float = 400.0
+    yaw: float = 0.0
+    is_admin: bool = False
+    color: str = "#38bdf8"
+
+
+class VisitorPresenceRequest(BaseModel):
+    visitor_id: str = Field(..., min_length=4, max_length=36)
+    active: bool = True
+    x: Optional[float] = None
+    y: Optional[float] = None
+    yaw: Optional[float] = None
+    name: Optional[str] = Field(default=None, max_length=28)
+
+
 class WorldSnapshot(BaseModel):
     day: int
     hour: float
@@ -643,6 +662,7 @@ class WorldSnapshot(BaseModel):
     ai_config: AIConfigPublic
     civilization: CivilizationState = Field(default_factory=CivilizationState)
     visitor: VisitorState = Field(default_factory=VisitorState)
+    visitors: List[VisitorPresence] = Field(default_factory=list)
 
 
 DISCOVERY_MILESTONES: List[tuple[float, str]] = [
