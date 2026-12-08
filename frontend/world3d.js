@@ -561,6 +561,11 @@ export class World3DMode {
     this._eclipseCorona = null;
     this._meteors = [];
     this._merchantShip = null;
+    this._raceBeacon = null;
+    this._raceBeaconRing = null;
+    this._activeRaceCheckpoint = null;
+    this._minimapCanvas = null;
+    this._lastMinimapAt = 0;
 
     // Dynamic world elements (animated each frame)
     this.waterShaderMats = [];
@@ -659,6 +664,10 @@ export class World3DMode {
     this._eclipseCorona = null;
     this._meteors = [];
     this._merchantShip = null;
+    this._raceBeacon = null;
+    this._raceBeaconRing = null;
+    this._activeRaceCheckpoint = null;
+    this._minimapCanvas = null;
     this.staticSignature = "";
     this._terrainMeta = null;
     this._bridges = [];
@@ -1144,6 +1153,165 @@ export class World3DMode {
     return { x: this.px, y: this.py };
   }
 
+  setMinimapCanvas(canvas) {
+    this._minimapCanvas = canvas || null;
+  }
+
+  setRaceCheckpoint(checkpointOrNull) {
+    this._activeRaceCheckpoint = checkpointOrNull || null;
+    if (!this._raceBeacon) return;
+    if (checkpointOrNull && checkpointOrNull.x != null && checkpointOrNull.y != null) {
+      const cx = Number(checkpointOrNull.x);
+      const cy = Number(checkpointOrNull.y);
+      const baseY = this.getWalkableHeight(cx, cy);
+      this._raceBeacon.position.set(cx * WORLD_TO_3D, baseY, cy * WORLD_TO_3D);
+      this._raceBeacon.visible = true;
+    } else {
+      this._raceBeacon.visible = false;
+    }
+  }
+
+  capturePhoto() {
+    if (!this.renderer || !this.scene || !this.camera) return null;
+    this.renderer.render(this.scene, this.camera);
+    return this.renderer.domElement.toDataURL("image/png");
+  }
+
+  drawMinimap(canvas, snapshot = this.snapshot, activeRaceCheckpoint = this._activeRaceCheckpoint) {
+    if (!canvas || !snapshot) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const w = canvas.width;
+    const h = canvas.height;
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const radius = Math.min(cx, cy) - 3;
+    const range = 360;
+    const scale = (radius - 6) / range;
+
+    const sinY = Math.sin(this.yaw);
+    const cosY = Math.cos(this.yaw);
+    const toRadar = (wx, wy) => {
+      const dx = wx - this.px;
+      const dy = wy - this.py;
+      const fwd = dx * -sinY + dy * -cosY;
+      const right = dx * cosY + dy * -sinY;
+      return [cx + right * scale, cy - fwd * scale];
+    };
+
+    ctx.clearRect(0, 0, w, h);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.clip();
+
+    // Radar background
+    ctx.fillStyle = "rgba(10, 18, 36, 0.82)";
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle range ring
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.16)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * 0.5, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Translucent blue water bands (River 1, River 2 & SE Grand Lagoon)
+    const worldW = snapshot.world_width || 1200;
+    const worldH = snapshot.world_height || 800;
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.32)";
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    for (let rx = 0; rx <= worldW; rx += 90) {
+      const [sx, sy] = toRadar(rx, 485 + Math.sin(rx * 0.0045) * 42);
+      if (rx === 0) ctx.moveTo(sx, sy);
+      else ctx.lineTo(sx, sy);
+    }
+    ctx.stroke();
+
+    ctx.beginPath();
+    for (let ry = 0; ry <= worldH; ry += 90) {
+      const [sx, sy] = toRadar(415 + Math.sin(ry * 0.006) * 38, ry);
+      if (ry === 0) ctx.moveTo(sx, sy);
+      else ctx.lineTo(sx, sy);
+    }
+    ctx.stroke();
+
+    const [glX, glY] = toRadar(worldW - 185, worldH - 140);
+    ctx.fillStyle = "rgba(14, 165, 233, 0.34)";
+    ctx.beginPath();
+    ctx.arc(glX, glY, 120 * scale, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Collectibles dots
+    const colColors = { herbs: "#22c55e", fish: "#38bdf8", treasure: "#facc15", wood: "#d97706" };
+    const cols = snapshot.collectibles || [];
+    for (let i = 0; i < cols.length; i++) {
+      const c = cols[i];
+      const [sx, sy] = toRadar(c.x ?? 600, c.y ?? 400);
+      ctx.fillStyle = colColors[c.kind] || "#e2e8f0";
+      ctx.beginPath();
+      ctx.arc(sx, sy, 2.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Other human visitors (magenta dots)
+    const visitors = snapshot.visitors || [];
+    ctx.fillStyle = "#f472b6";
+    for (let i = 0; i < visitors.length; i++) {
+      const v = visitors[i];
+      if (!v?.id || v.id === this.selfVisitorId) continue;
+      const [sx, sy] = toRadar(v.x ?? 600, v.y ?? 400);
+      ctx.beginPath();
+      ctx.arc(sx, sy, 3.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Active race checkpoint (pulsing cyan-gold ring, clamped to rim if far)
+    if (activeRaceCheckpoint && activeRaceCheckpoint.x != null) {
+      let [rx, ry] = toRadar(activeRaceCheckpoint.x, activeRaceCheckpoint.y);
+      const d = Math.hypot(rx - cx, ry - cy);
+      if (d > radius - 8) {
+        rx = cx + ((rx - cx) / d) * (radius - 8);
+        ry = cy + ((ry - cy) / d) * (radius - 8);
+      }
+      const pulse = 5.0 + Math.sin(this.elapsed * 6.0) * 1.6;
+      ctx.strokeStyle = "#fde047";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(rx, ry, pulse, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = "#38bdf8";
+      ctx.beginPath();
+      ctx.arc(rx, ry, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Player white directional chevron at center (always pointing up)
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 6);
+    ctx.lineTo(cx + 4.5, cy + 5);
+    ctx.lineTo(cx, cy + 2.5);
+    ctx.lineTo(cx - 4.5, cy + 5);
+    ctx.closePath();
+    ctx.fill();
+
+    // North 'N' compass marker on rim
+    const nFwd = cosY;
+    const nRight = sinY;
+    const nx = cx + nRight * (radius - 9);
+    const ny = cy - nFwd * (radius - 9);
+    ctx.fillStyle = "#f87171";
+    ctx.font = "bold 10px Inter, system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("N", nx, ny);
+
+    ctx.restore();
+  }
+
   isNearCampfire() {
     if (!this.visitorStructureMeshes.size) return false;
     const p3x = this.px * WORLD_TO_3D;
@@ -1292,6 +1460,36 @@ export class World3DMode {
     ship.visible = false;
     this.scene.add(ship);
     this._merchantShip = ship;
+
+    // Reusable 3D Glowing Race Checkpoint Beacon (created once, hidden when unused)
+    const beacon = new THREE.Group();
+    const beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.3, 1.7, 36, 14, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    beam.position.y = 18;
+    const beaconRing = new THREE.Mesh(
+      new THREE.TorusGeometry(2.35, 0.22, 8, 28),
+      new THREE.MeshBasicMaterial({
+        color: 0xfde047,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+      })
+    );
+    beaconRing.rotation.x = Math.PI / 2;
+    beaconRing.position.y = 3.2;
+    beacon.add(beam, beaconRing);
+    beacon.visible = false;
+    this.scene.add(beacon);
+    this._raceBeacon = beacon;
+    this._raceBeaconRing = beaconRing;
 
     // 3D Moon
     this.moonMesh = new THREE.Group();
@@ -4300,6 +4498,20 @@ export class World3DMode {
       fp.outerFlame.rotation.y = this.elapsed * 1.2;
       fp.innerFlame.scale.set(0.25, 0.56 * (0.9 + Math.cos(ph * 1.4) * 0.16), 0.25);
       fp.glowRing.scale.setScalar(1.32 + Math.sin(ph * 0.8) * 0.10);
+    }
+
+    // 6d. Gently pulse/rotate active 3D Race Checkpoint Beacon
+    if (this._raceBeacon && this._raceBeacon.visible && this._raceBeaconRing) {
+      this._raceBeaconRing.rotation.z = this.elapsed * 2.2;
+      this._raceBeaconRing.position.y = 3.2 + Math.sin(this.elapsed * 3.2) * 0.45;
+      const sc = 1.0 + Math.sin(this.elapsed * 4.0) * 0.08;
+      this._raceBeaconRing.scale.setScalar(sc);
+    }
+
+    // 6e. Throttled Circular Radar / Minimap redraw (~10 Hz, zero 60 FPS impact)
+    if (this._minimapCanvas && now - this._lastMinimapAt > 100) {
+      this._lastMinimapAt = now;
+      this.drawMinimap(this._minimapCanvas);
     }
 
     // 7. Sync visitor coordinates + yaw to backend every 450ms

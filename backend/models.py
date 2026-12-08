@@ -742,6 +742,57 @@ class VisitorBuildRequest(BaseModel):
     y: float
 
 
+class RaceCheckpoint(BaseModel):
+    x: float
+    y: float
+    label: str
+
+
+class RaceRecord(BaseModel):
+    visitor_id: str
+    name: str
+    seconds: float
+    day: int
+
+
+class RaceState(BaseModel):
+    active: bool = False
+    race_id: str = ""
+    title: str = "Carrera de Alba"
+    checkpoints: List[RaceCheckpoint] = Field(default_factory=list)
+    best_times: List[RaceRecord] = Field(default_factory=list)
+
+
+class PlazaNote(BaseModel):
+    id: str
+    author: str
+    visitor_id: str
+    text: str
+    day: int
+    created_at: float
+
+
+class VisitorProfileUpdateRequest(BaseModel):
+    visitor_id: str = Field(..., min_length=1, max_length=64)
+    name: str = Field(..., min_length=2, max_length=20)
+
+
+class VisitorRaceStartRequest(BaseModel):
+    visitor_id: str = Field(..., min_length=1, max_length=64)
+    name: str = Field("Viajero", max_length=20)
+
+
+class VisitorRaceCheckpointRequest(BaseModel):
+    visitor_id: str = Field(..., min_length=1, max_length=64)
+    index: int = Field(..., ge=0, le=10)
+
+
+class VisitorNoteRequest(BaseModel):
+    visitor_id: str = Field(..., min_length=1, max_length=64)
+    name: str = Field("Viajero", max_length=20)
+    text: str = Field(..., min_length=2, max_length=90)
+
+
 class WorldSnapshot(BaseModel):
     day: int
     hour: float
@@ -762,6 +813,8 @@ class WorldSnapshot(BaseModel):
     missions: List[VisitorMission] = Field(default_factory=list)
     leaderboard: List[LeaderboardEntry] = Field(default_factory=list)
     visitor_structures: List[VisitorStructure] = Field(default_factory=list)
+    race: RaceState = Field(default_factory=RaceState)
+    plaza_notes: List[PlazaNote] = Field(default_factory=list)
 
 
 DISCOVERY_MILESTONES: List[tuple[float, str]] = [

@@ -7,6 +7,7 @@ import json
 import math
 import os
 import random
+import re
 import time
 import uuid
 from pathlib import Path
@@ -42,6 +43,10 @@ from .models import (
     Needs,
     NewspaperIssue,
     OUTFIT_COLORS,
+    PlazaNote,
+    RaceCheckpoint,
+    RaceRecord,
+    RaceState,
     Relationship,
     SEASONS,
     STARTER_PROFILES,
@@ -145,6 +150,10 @@ class WorldSimulation:
         self.missions: List[VisitorMission] = []
         self._visitor_profiles: Dict[str, Dict[str, Any]] = {}
         self.visitor_structures: List[VisitorStructure] = []
+        self.race: RaceState = RaceState()
+        self.plaza_notes: List[PlazaNote] = []
+        self._race_runs: Dict[str, Dict[str, Any]] = {}
+        self._note_cooldowns: Dict[str, float] = {}
         self._last_collectible_spawn_at: float = 0.0
         self.plugin_engine: PluginEngine = PluginEngine(PROJECT_ROOT)
 
@@ -3343,6 +3352,8 @@ class WorldSimulation:
             missions=list(self.missions),
             leaderboard=self.get_leaderboard(),
             visitor_structures=list(self.visitor_structures),
+            race=self.race,
+            plaza_notes=list(self.plaza_notes),
         )
 
     def get_ws_signature(self) -> tuple:
@@ -3371,6 +3382,10 @@ class WorldSimulation:
             len(self.visitor_structures),
             len(civ.newspapers),
             civ.active_epic_event,
+            self.race.active,
+            len(self.race.best_times),
+            len(self.plaza_notes),
+            self.plaza_notes[-1].id if self.plaza_notes else "",
         )
 
     def get_delta_snapshot(self) -> Dict[str, Any]:
@@ -3408,6 +3423,8 @@ class WorldSimulation:
             "visitors": [v.model_dump() for v in self.visitors.values()],
             "collectibles": [c.model_dump() for c in self.collectibles.values()],
             "active_epic_event": self.civilization.active_epic_event,
+            "race": self.race.model_dump(),
+            "plaza_notes": [n.model_dump() for n in self.plaza_notes],
         }
 
     # ------------------------------------------------------------------
@@ -3998,6 +4015,136 @@ class WorldSimulation:
         }
 
     # ------------------------------------------------------------------
+    # Fase 4: Perfil de Visitante, Carrera de Alba y Mural de la Plaza (0 tokens IA)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _sanitize_short_text(text: str, max_len: int) -> str:
+        s = re.sub(r"<[^>]*>", "", str(text or ""))
+        s = s.replace("<", "").replace(">", "")
+        s = re.sub(r"[\x00-\x1f\x7f]", " ", s)
+        s = re.sub(r"\s+", " ", s).strip()
+        return s[:max_len].strip()
+
+    def update_visitor_profile(self, visitor_id: str, name: str) -> Dict[str, Any]:
+        vid = (visitor_id or "").strip()[:64]
+        clean_name = self._sanitize_short_text(name, 20)
+        if len(clean_name) < 2:
+            raise ValueError("El nombre debe tener al menos 2 caracteres válidos.")
+        prof = self._get_or_create_visitor_profile(vid, clean_name)
+        prof["name"] = clean_name
+        vis = self.visitors.get(vid)
+        if vis is not None:
+            vis.name = clean_name
+        return {"ok": True, "name": clean_name}
+
+    def start_visitor_race(self, visitor_id: str, name: str = "Viajero") -> Dict[str, Any]:
+        vid = (visitor_id or "").strip()[:64]
+        clean_name = self._sanitize_short_text(name, 20) or "Viajero"
+        prof = self._get_or_create_visitor_profile(vid, clean_name)
+        if clean_name != "Viajero":
+            prof["name"] = clean_name
+            if vid in self.visitors:
+                self.visitors[vid].name = clean_name
+
+        self.race.checkpoints = [
+            RaceCheckpoint(x=round(self.world_width * 0.50, 1), y=round(self.world_height * 0.50, 1), label="Plaza Central"),
+            RaceCheckpoint(x=round(self.world_width * 0.30, 1), y=round(self.world_height * 0.25, 1), label="Puente Norte"),
+            RaceCheckpoint(x=round(self.world_width * 0.72, 1), y=round(self.world_height * 0.30, 1), label="Gran Bosque"),
+            RaceCheckpoint(x=round(self.world_width * 0.80, 1), y=round(self.world_height * 0.78, 1), label="Isla de la Gran Laguna"),
+        ]
+        self.race.active = True
+        self.race.race_id = self.race.race_id or "alba-circuit-1"
+
+        self._race_runs[vid] = {
+            "race_id": self.race.race_id,
+            "started_at": time.time(),
+            "next_index": 0,
+            "name": str(prof["name"]),
+        }
+        return {"ok": True, "race": self.race.model_dump(), "next_index": 0}
+
+    def hit_race_checkpoint(self, visitor_id: str, index: int) -> Dict[str, Any]:
+        vid = (visitor_id or "").strip()[:64]
+        run = self._race_runs.get(vid)
+        if not run:
+            raise ValueError("No tenés una carrera activa. Iniciá la Carrera de Alba primero.")
+        if index != run["next_index"]:
+            raise ValueError(f"Punto de control fuera de orden (esperado: {run['next_index']}).")
+        if index < 0 or index >= len(self.race.checkpoints):
+            raise ValueError("Índice de punto de control inválido.")
+
+        cp = self.race.checkpoints[index]
+        vis = self.visitors.get(vid)
+        if vis is not None:
+            dist = math.hypot(vis.x - cp.x, vis.y - cp.y)
+            if dist > 85.0:
+                raise ValueError(f"Acercate más a {cp.label} para marcar el punto de control.")
+
+        run["next_index"] += 1
+        if run["next_index"] >= len(self.race.checkpoints):
+            elapsed = round(max(1.0, time.time() - float(run["started_at"])), 2)
+            runner_name = str(run.get("name") or (vis.name if vis else "Viajero"))
+            self._race_runs.pop(vid, None)
+
+            prof = self._get_or_create_visitor_profile(vid, runner_name)
+            prof["points"] = int(prof["points"]) + 35
+            prof["rank"] = self._rank_for_points(int(prof["points"]))
+            self._sync_profile_to_presence(vid)
+
+            new_rec = RaceRecord(visitor_id=vid, name=str(prof["name"]), seconds=elapsed, day=self.day)
+            by_visitor: Dict[str, RaceRecord] = {r.visitor_id: r for r in self.race.best_times}
+            prev = by_visitor.get(vid)
+            if prev is None or new_rec.seconds < prev.seconds:
+                by_visitor[vid] = new_rec
+            self.race.best_times = sorted(by_visitor.values(), key=lambda r: r.seconds)[:5]
+
+            self._add_feed(
+                f"🏁 {prof['name']} completó la Carrera de Alba en {elapsed}s (+35 pts).",
+                kind="world",
+            )
+            return {
+                "ok": True,
+                "finished": True,
+                "seconds": elapsed,
+                "points_awarded": 35,
+                "best_times": [r.model_dump() for r in self.race.best_times],
+            }
+
+        return {"ok": True, "finished": False, "next_index": run["next_index"]}
+
+    def add_plaza_note(self, visitor_id: str, name: str, text: str) -> Dict[str, Any]:
+        vid = (visitor_id or "").strip()[:64]
+        now = time.monotonic()
+        last_ts = self._note_cooldowns.get(vid, 0.0)
+        if last_ts > 0.0 and (now - last_ts) < 30.0:
+            raise ValueError("Esperá unos segundos antes de dejar otro mensaje.")
+
+        clean_name = self._sanitize_short_text(name, 20) or "Viajero"
+        clean_text = self._sanitize_short_text(text, 90)
+        if len(clean_text) < 2:
+            raise ValueError("El mensaje no puede estar vacío.")
+
+        self._note_cooldowns[vid] = now
+        note = PlazaNote(
+            id=f"note_{uuid.uuid4().hex[:8]}",
+            author=clean_name,
+            visitor_id=vid,
+            text=clean_text,
+            day=self.day,
+            created_at=time.time(),
+        )
+        self.plaza_notes.append(note)
+        if len(self.plaza_notes) > 12:
+            self.plaza_notes = self.plaza_notes[-12:]
+
+        self._add_feed(f"📌 {clean_name} dejó una nota en la Plaza: «{clean_text}»", kind="info")
+        return {
+            "ok": True,
+            "note": note.model_dump(),
+            "plaza_notes": [n.model_dump() for n in self.plaza_notes],
+        }
+
+    # ------------------------------------------------------------------
     # Viajero 3D, Karma, Ayuntamiento y Guardia del Pueblo
     # ------------------------------------------------------------------
     def _ensure_town_hall_and_guards(self, living: List[Being]) -> List[Being]:
@@ -4243,6 +4390,8 @@ class WorldSimulation:
             "beings": [b.model_dump() for b in self.beings.values()],
             "feed": [f.model_dump() for f in self.feed[:40]],
             "visitor_structures": [s.model_dump() for s in self.visitor_structures],
+            "race": self.race.model_dump(),
+            "plaza_notes": [n.model_dump() for n in self.plaza_notes],
         }
         target.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         if not silent:
@@ -4301,6 +4450,13 @@ class WorldSimulation:
             self.visitor_structures = [
                 VisitorStructure.model_validate(s) for s in raw.get("visitor_structures", [])
             ]
+            if "race" in raw and isinstance(raw["race"], dict):
+                self.race = RaceState.model_validate(raw["race"])
+            else:
+                self.race = RaceState()
+            self.plaza_notes = [
+                PlazaNote.model_validate(n) for n in raw.get("plaza_notes", [])
+            ][-12:]
             if not self.beings:
                 return False
             self._add_feed("📂 Mundo restaurado desde el último guardado.", kind="world")

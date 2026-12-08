@@ -431,6 +431,12 @@ function applySnapshot(snap) {
     if (snap.civilization?.active_epic_event !== undefined && cur.civilization) {
       cur.civilization.active_epic_event = snap.civilization.active_epic_event;
     }
+    if (snap.race) {
+      cur.race = snap.race;
+    }
+    if (Array.isArray(snap.plaza_notes)) {
+      cur.plaza_notes = snap.plaza_notes;
+    }
     update3DGameplayHud(cur);
     renderer.setSnapshot(cur);
     world3dInstance?.updateSnapshot(cur);
@@ -2799,9 +2805,11 @@ const myVisitorId =
     sessionStorage.setItem("vida_visitor_id", id);
     return id;
   })();
+let myVisitorName = localStorage.getItem("vidaia_visitor_name") || "";
 
 function sendVisitorPresence(active, x = null, y = null, yaw = null) {
   const payload = { visitor_id: myVisitorId, active };
+  if (myVisitorName) payload.name = myVisitorName;
   if (x !== null) payload.x = x;
   if (y !== null) payload.y = y;
   if (yaw !== null) payload.yaw = yaw;
@@ -2921,6 +2929,109 @@ function update3DGameplayHud(snap = state.snapshot, selfOverride = null) {
         .join("");
     }
   }
+
+  // Carrera de Alba Top 5 Best Times
+  const raceBestEl = $("fp-race-best-list");
+  if (raceBestEl) {
+    const bestTimes = snap?.race?.best_times || [];
+    if (!bestTimes.length) {
+      raceBestEl.innerHTML = `<div class="fp-empty">Sin tiempos registrados aún</div>`;
+    } else {
+      raceBestEl.innerHTML = bestTimes
+        .slice(0, 5)
+        .map(
+          (r, idx) =>
+            `<div class="fp-leader-item"><span>#${idx + 1} ${escapeHtml(r.name || "Viajero")}</span><span class="fp-mission-reward">${Number(r.seconds || 0).toFixed(1)}s</span></div>`
+        )
+        .join("");
+    }
+  }
+
+  // Muro de la Plaza Notes (newest first)
+  const notesEl = $("fp-plaza-notes-list");
+  if (notesEl) {
+    const notes = snap?.plaza_notes || [];
+    if (!notes.length) {
+      notesEl.innerHTML = `<div class="fp-empty">Sin notas en el muro aún</div>`;
+    } else {
+      notesEl.innerHTML = [...notes]
+        .reverse()
+        .slice(0, 8)
+        .map(
+          (n) =>
+            `<div class="fp-note-item"><div class="fp-note-author">${escapeHtml(n.author || "Viajero")} · Día ${Number(n.day || 1)}</div><div>${escapeHtml(n.text || "")}</div></div>`
+        )
+        .join("");
+    }
+  }
+}
+
+// --- Carrera de Alba (3D Time Trial) ---
+const raceState = {
+  active: false,
+  checkpoints: [],
+  nextIndex: 0,
+  startTime: 0,
+  sendingCheckpoint: false,
+  timerId: null,
+};
+
+function stopLocalRace() {
+  raceState.active = false;
+  raceState.checkpoints = [];
+  raceState.nextIndex = 0;
+  raceState.sendingCheckpoint = false;
+  if (raceState.timerId) {
+    clearInterval(raceState.timerId);
+    raceState.timerId = null;
+  }
+  $("hud-3d-race")?.classList.add("hidden");
+  world3dInstance?.setRaceCheckpoint?.(null);
+}
+
+function updateRaceHudAndCheck(px, py) {
+  if (!raceState.active || !raceState.checkpoints.length) return;
+  const cp = raceState.checkpoints[raceState.nextIndex];
+  if (!cp) return;
+  const sec = ((performance.now() - raceState.startTime) / 1000).toFixed(1);
+  const pill = $("hud-3d-race");
+  if (pill) {
+    pill.textContent = `🏁 ${raceState.nextIndex + 1}/${raceState.checkpoints.length} · ${cp.label || "Meta"} · ${sec}s`;
+    pill.classList.remove("hidden");
+  }
+  if (px != null && py != null && !raceState.sendingCheckpoint) {
+    if (Math.hypot(px - cp.x, py - cp.y) <= 65) {
+      raceState.sendingCheckpoint = true;
+      apiJson("/api/visitor/race/checkpoint", {
+        method: "POST",
+        body: JSON.stringify({ visitor_id: myVisitorId, index: raceState.nextIndex }),
+      })
+        .then((res) => {
+          if (!raceState.active) return;
+          if (res?.best_times && state.snapshot?.race) {
+            state.snapshot.race.best_times = res.best_times;
+          }
+          if (res?.finished) {
+            const finalSec = Number(res.seconds ?? sec).toFixed(1);
+            const pts = res.points_awarded ? ` (+${res.points_awarded} pts)` : "";
+            stopLocalRace();
+            ambientAudio.playChime("mission");
+            showToast(`🏆 ¡Carrera completada en ${finalSec}s!${pts}`, "success");
+            update3DGameplayHud(state.snapshot);
+          } else {
+            raceState.nextIndex = Number(res?.next_index ?? raceState.nextIndex + 1);
+            raceState.sendingCheckpoint = false;
+            const nextCp = raceState.checkpoints[raceState.nextIndex] || null;
+            world3dInstance?.setRaceCheckpoint?.(nextCp);
+            ambientAudio.playChime("collect");
+            showToast(`🏁 Checkpoint ${raceState.nextIndex}/${raceState.checkpoints.length} alcanzado`, "info");
+          }
+        })
+        .catch(() => {
+          raceState.sendingCheckpoint = false;
+        });
+    }
+  }
 }
 
 async function collectItem3D(col) {
@@ -3015,6 +3126,7 @@ $("btn-enter-3d")?.addEventListener("click", async () => {
       selfVisitorId: myVisitorId,
       onSyncPos: (x, y, yaw) => {
         sendVisitorPresence(true, x, y, yaw);
+        updateRaceHudAndCheck(x, y);
         ambientAudio.update(
           x,
           y,
@@ -3054,6 +3166,9 @@ $("btn-enter-3d")?.addEventListener("click", async () => {
       onInteract: (action, being) => handle3DInteract(action, being),
     });
     await world3dInstance.start(state.snapshot);
+    world3dInstance.setMinimapCanvas($("minimap-3d"));
+    const nameInp = $("fp-profile-name");
+    if (nameInp && myVisitorName) nameInp.value = myVisitorName;
     if (state.snapshot?.visitor) update3DHudFromVisitor(state.snapshot.visitor);
     update3DGameplayHud(state.snapshot);
     showToast("🕶️ Entraste al mundo en 3D (WASD para caminar, clic para girar cámara).", "success");
@@ -3071,6 +3186,7 @@ $("btn-exit-3d")?.addEventListener("click", async () => {
   $("fp-missions-drawer")?.classList.add("hidden");
   $("fp-visitor-chat-box")?.classList.add("hidden");
   $("fp-build-popover")?.classList.add("hidden");
+  stopLocalRace();
   ambientAudio.setEnabled(false);
   const audioBtn = $("btn-3d-audio");
   if (audioBtn) audioBtn.textContent = "🔇 Ambiente";
@@ -3079,6 +3195,97 @@ $("btn-exit-3d")?.addEventListener("click", async () => {
   world3dInstance = null;
   fpChatTarget = null;
   sendVisitorPresence(false);
+});
+
+$("btn-3d-photo")?.addEventListener("click", () => {
+  if (!world3dInstance) return;
+  const dataUrl = world3dInstance.capturePhoto?.();
+  if (!dataUrl) return;
+  const flash = $("fp-shutter-flash");
+  if (flash) {
+    flash.classList.add("flash");
+    setTimeout(() => flash.classList.remove("flash"), 150);
+  }
+  ambientAudio.playChime("collect");
+  const day = state.snapshot?.day ?? 1;
+  const a = document.createElement("a");
+  a.href = dataUrl;
+  a.download = `alba_3d_dia_${day}.png`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  showToast(`📸 Postal guardada: alba_3d_dia_${day}.png`, "success");
+});
+
+$("fp-profile-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const inp = $("fp-profile-name");
+  const name = inp?.value.trim() || "";
+  if (!name) return;
+  try {
+    const res = await apiJson("/api/visitor/profile", {
+      method: "POST",
+      body: JSON.stringify({ visitor_id: myVisitorId, name }),
+    });
+    myVisitorName = res?.name || name;
+    localStorage.setItem("vidaia_visitor_name", myVisitorName);
+    showToast(`🪪 Nombre guardado: ${myVisitorName}`, "success");
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+});
+
+$("fp-btn-race-start")?.addEventListener("click", async () => {
+  if (!world3dInstance) return;
+  try {
+    const res = await apiJson("/api/visitor/race/start", {
+      method: "POST",
+      body: JSON.stringify({ visitor_id: myVisitorId, name: myVisitorName || undefined }),
+    });
+    const cps = res?.race?.checkpoints || state.snapshot?.race?.checkpoints || [];
+    if (!cps.length) {
+      showToast("No hay checkpoints configurados para la carrera.", "error");
+      return;
+    }
+    stopLocalRace();
+    raceState.active = true;
+    raceState.checkpoints = cps;
+    raceState.nextIndex = Number(res?.next_index ?? 0);
+    raceState.startTime = performance.now();
+    world3dInstance.setRaceCheckpoint(cps[raceState.nextIndex]);
+    $("fp-missions-drawer")?.classList.add("hidden");
+    ambientAudio.playChime("collect");
+    showToast(`🏁 ¡Comenzó ${res?.race?.title || "la Carrera de Alba"}!`, "success");
+    raceState.timerId = setInterval(() => {
+      if (!world3dInstance || !raceState.active) return;
+      const pos = world3dInstance.getPlayerPos();
+      updateRaceHudAndCheck(pos.x, pos.y);
+    }, 150);
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+});
+
+$("fp-plaza-note-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const inp = $("fp-plaza-note-input");
+  const text = inp?.value.trim() || "";
+  if (!text) return;
+  inp.value = "";
+  try {
+    const res = await apiJson("/api/visitor/note", {
+      method: "POST",
+      body: JSON.stringify({ visitor_id: myVisitorId, name: myVisitorName || undefined, text }),
+    });
+    if (Array.isArray(res?.plaza_notes) && state.snapshot) {
+      state.snapshot.plaza_notes = res.plaza_notes;
+    }
+    update3DGameplayHud(state.snapshot);
+    ambientAudio.playChime("build");
+    showToast("📌 Nota pegada en el Muro de la Plaza", "success");
+  } catch (err) {
+    showToast(err.message, "error");
+  }
 });
 
 $("btn-3d-audio")?.addEventListener("click", () => {

@@ -47,7 +47,11 @@ from .models import (
     VisitorInteractRequest,
     VisitorMountRequest,
     VisitorMoveRequest,
+    VisitorNoteRequest,
     VisitorPresenceRequest,
+    VisitorProfileUpdateRequest,
+    VisitorRaceCheckpointRequest,
+    VisitorRaceStartRequest,
     VoteRequest,
     WorldEventRequest,
     WorldSnapshot,
@@ -520,6 +524,38 @@ async def build_visitor_structure(req: VisitorBuildRequest) -> Dict[str, Any]:
         x=req.x,
         y=req.y,
     )
+
+
+@app.post("/api/visitor/profile")
+async def update_visitor_profile_endpoint(req: VisitorProfileUpdateRequest) -> Dict[str, Any]:
+    try:
+        return simulation.update_visitor_profile(req.visitor_id, req.name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/visitor/race/start")
+async def start_visitor_race_endpoint(req: VisitorRaceStartRequest) -> Dict[str, Any]:
+    try:
+        return simulation.start_visitor_race(req.visitor_id, req.name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/visitor/race/checkpoint")
+async def hit_race_checkpoint_endpoint(req: VisitorRaceCheckpointRequest) -> Dict[str, Any]:
+    try:
+        return simulation.hit_race_checkpoint(req.visitor_id, req.index)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/visitor/note")
+async def add_plaza_note_endpoint(req: VisitorNoteRequest) -> Dict[str, Any]:
+    try:
+        return simulation.add_plaza_note(req.visitor_id, req.name, req.text)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/api/visitor/state", dependencies=[Depends(require_admin)])

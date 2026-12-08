@@ -2960,3 +2960,60 @@ body.guest-mode a[href*="/api/civilization/export-wisdom"] {
   font-size: 11.5px;
   color: #fde68a;
 }
+
+/* === Phase 4: 3D Circular Minimap, Race HUD, Shutter Flash & Plaza Notes === */
+.minimap-3d {
+  position: absolute;
+  top: 62px;
+  right: 16px;
+  width: 136px;
+  height: 136px;
+  border-radius: 50%;
+  border: 2px solid rgba(56, 189, 248, 0.55);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.52), inset 0 0 14px rgba(56, 189, 248, 0.18);
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+  z-index: 912;
+}
+.fp-race-pill {
+  position: absolute;
+  top: 62px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(15, 23, 42, 0.88);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(250, 204, 21, 0.65);
+  color: #fef08a;
+  padding: 6px 16px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  z-index: 918;
+  pointer-events: none;
+}
+.fp-shutter-flash {
+  position: absolute;
+  inset: 0;
+  background: #ffffff;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 950;
+  transition: opacity 0.15s ease-out;
+}
+.fp-shutter-flash.flash {
+  opacity: 0.78;
+}
+.fp-note-item {
+  background: rgba(30, 41, 59, 0.72);
+  border-left: 3px solid #f59e0b;
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+.fp-note-author {
+  color: #fde68a;
+  font-weight: 700;
+  font-size: 11px;
+}
